@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2026-11-14-centralzd",
+  "title": "Что посмотреть от 14.11.2026",
+  "date": "2026-11-14",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_14112026_14525580",
+  "extractedAt": "2026-11-14T08:54:25.047Z",
+  "count": 14,
+  "items": [
+    {
+      "id": "odisseya-the-odyssey-2026",
+      "title": "Одиссея",
+      "originalTitle": "The Odyssey",
+      "year": 2026,
+      "query": "Одиссея The Odyssey 2026",
+      "genres": [
+        "фэнтези",
+        "боевик",
+        "приключения"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 8.1,
+          "votes": 85,
+          "percent": 81
+        },
+        "imdb": {
+          "value": 8.4,
+          "votes": 562504,
+          "percent": 84
+        },
+        "rottenTomatoes": {
+          "critics": 94,
+          "audience": 96
+        }
+      }
+    },
+    {
+      "id": "hartlend-heartland-2026",
+      "title": "Хартленд",
+      "originalTitle": "Heartland",
+      "year": 2026,
+      "query": "Хартленд Heartland 2026",
+      "genres": [
+        "триллер",
+        "детектив"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "chuzhaya-mama-other-mommy-2026",
+      "title": "Чужая мама",
+      "originalTitle": "Other Mommy",
+      "year": 2026,
+      "query": "Чужая мама Other Mommy 2026",
+      "genres": [
+        "ужасы"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 5.6,
+          "votes": 6014,
+          "percent": 56
+        },
+        "imdb": {
+          "value": 5.3,
+          "votes": 19427,
+          "percent": 53
+        },
+        "rottenTomatoes": {
+          "critics": 19,
+          "audience": 48
+        }
+      }
+    },
+    {
+      "id": "horoshiy-advokat-un-bon-avocat-2026",
+      "title": "Хороший адвокат",
+      "originalTitle": "Un bon avocat",
+      "year": 2026,
+      "query": "Хороший адвокат Un bon avocat 2026",
+      "genres": [
+        "драма"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.2,
+          "votes": 14,
+          "percent": 62
+        }
+      }
+    },
+    {
+      "id": "vneklassnaya-geografiya-extra-geography-2026",
+      "title": "Внеклассная география",
+      "originalTitle": "Extra Geography",
+      "year": 2026,
+      "query": "Внеклассная география Extra Geography 2026",
+      "genres": [
+        "драма",
+        "комедия"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.8,
+          "votes": 245,
+          "percent": 68
+        },
+        "rottenTomatoes": {
+          "critics": 100
+        }
+      }
+    },
+    {
+      "id": "priznanie-confession-2026",
+      "title": "Признание",
+      "originalTitle": "Confession",
+      "year": 2026,
+      "query": "Признание Confession 2026",
+      "genres": [
+        "драма",
+        "история"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 5.7,
+          "votes": 730,
+          "percent": 57
+        },
+        "rottenTomatoes": {
+          "audience": 96
+        }
+      }
+    },
+    {
+      "id": "allen-allen-2026",
+      "title": "Аллен",
+      "originalTitle": "Allen",
+      "year": 2026,
+      "query": "Аллен Allen 2026",
+      "genres": [
+        "комедия",
+        "фантастика",
+        "приключения",
+        "фэнтези"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 5.2,
+          "votes": 325,
+          "percent": 52
+        }
+      }
+    },
+    {
+      "id": "byt-h-yumen-being-heumann-2026",
+      "title": "Быть Хьюмен",
+      "originalTitle": "Being Heumann",
+      "year": 2026,
+      "query": "Быть Хьюмен Being Heumann 2026",
+      "genres": [
+        "драма",
+        "биография",
+        "история"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.1,
+          "votes": 260,
+          "percent": 71
+        },
+        "rottenTomatoes": {
+          "critics": 87
+        }
+      }
+    },
+    {
+      "id": "gorod-boga-bor-ba-prodolzhaetsya-cidade-de-deus-a-luta-n-o-para-2-sezon-2024",
+      "title": "Город бога: Борьба продолжается",
+      "originalTitle": "Cidade de Deus: A Luta Não Para (2 сезон)",
+      "year": 2024,
+      "query": "Город бога: Борьба продолжается Cidade de Deus: A Luta Não Para (2 сезон) 2024",
+      "genres": [
+        "драма",
+        "криминал"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.4,
+          "votes": 457,
+          "percent": 64
+        },
+        "imdb": {
+          "value": 7.2,
+          "votes": 2000,
+          "percent": 72
+        },
+        "rottenTomatoes": {
+          "critics": 80,
+          "audience": 68
+        }
+      }
+    },
+    {
+      "id": "vlastelin-kolec-kol-ca-vlasti-the-lord-of-the-rings-the-rings-of-power-3-sezon-2022",
+      "title": "Властелин колец: Кольца власти",
+      "originalTitle": "The Lord of the Rings: The Rings of Power (3 сезон)",
+      "year": 2022,
+      "query": "Властелин колец: Кольца власти The Lord of the Rings: The Rings of Power (3 сезон) 2022",
+      "genres": [
+        "фэнтези",
+        "боевик",
+        "драма",
+        "приключения"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.3,
+          "votes": 136140,
+          "percent": 63
+        },
+        "imdb": {
+          "value": 6.8,
+          "votes": 448216,
+          "percent": 68
+        },
+        "rottenTomatoes": {
+          "critics": 81,
+          "audience": 68
+        }
+      }
+    },
+    {
+      "id": "telo-the-body-1-sezon-2026",
+      "title": "Тело",
+      "originalTitle": "The Body (1 сезон)",
+      "year": 2026,
+      "query": "Тело The Body (1 сезон) 2026",
+      "genres": [
+        "ужасы",
+        "триллер",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.2,
+          "votes": 194,
+          "percent": 72
+        },
+        "imdb": {
+          "value": 7.5,
+          "votes": 2300,
+          "percent": 75
+        },
+        "rottenTomatoes": {
+          "critics": 84,
+          "audience": 98
+        }
+      }
+    },
+    {
+      "id": "imperatrica-die-kaiserin-3-sezon-2022",
+      "title": "Императрица",
+      "originalTitle": "Die Kaiserin (3 сезон)",
+      "year": 2022,
+      "query": "Императрица Die Kaiserin (3 сезон) 2022",
+      "genres": [
+        "биография",
+        "история",
+        "драма",
+        "мелодрама"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.2,
+          "votes": 6143,
+          "percent": 72
+        },
+        "imdb": {
+          "value": 7.8,
+          "votes": 21000,
+          "percent": 78
+        },
+        "rottenTomatoes": {
+          "audience": 89
+        }
+      }
+    },
+    {
+      "id": "horoshaya-doch-the-good-daughter-1-sezon-2026",
+      "title": "Хорошая дочь",
+      "originalTitle": "The Good Daughter (1 сезон)",
+      "year": 2026,
+      "query": "Хорошая дочь The Good Daughter (1 сезон) 2026",
+      "genres": [
+        "триллер",
+        "драма",
+        "криминал",
+        "детектив"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.4,
+          "votes": 371,
+          "percent": 74
+        },
+        "rottenTomatoes": {
+          "critics": 67
+        }
+      }
+    },
+    {
+      "id": "12-12-12-1-sezon-2026",
+      "title": "12 12 12 (1 сезон)",
+      "year": 2026,
+      "query": "12 12 12 (1 сезон) 2026",
+      "genres": [
+        "триллер",
+        "драма",
+        "криминал"
+      ],
+      "ratings": {
+        "rottenTomatoes": {
+          "critics": 62
+        }
+      }
+    }
+  ]
+}
