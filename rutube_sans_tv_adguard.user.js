@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.5.21
+// @version      1.5.22
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -39,7 +39,7 @@
   const VIEW_COMPLETED_TTL_MS = 730 * 24 * 60 * 60 * 1000;
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
-  const UI_VERSION = '1.5.21';
+  const UI_VERSION = '1.5.22';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -309,6 +309,9 @@
     entries: new Map(),
     resolved: new Map()
   };
+  const PERSONAL_HOME_SEARCH_RESULTS_LIMIT = 8;
+  const PERSONAL_HOME_SEARCH_MIN_MATCH = 0.34;
+  const personalHomeSearchRuntime = { seq: 0 };
   let githubState = { state: 'unknown', checkedAt: 0, message: '' };
   let movieDbLastRemoteSource = 'none';
   let panelIconCache = { src: '', source: 'fallback', savedAt: 0 };
@@ -4777,8 +4780,34 @@
       if (target.id === 'rtst-import-file' && target.files && target.files[0]) { importSettingsFromFile(target.files[0]); target.value = ''; }
     }, true);
 
+    document.addEventListener('submit', (event) => {
+      const form = event.target;
+      if (!isPersonalHomeHeaderSearchForm(form)) return;
+      const input = form.querySelector('input[type="search"], input[inputmode="search"], input[placeholder*="Поиск" i]');
+      const query = String(input && input.value || '').trim();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!query) { toast('Введите запрос для поиска.'); return; }
+      try { if (input && typeof input.blur === 'function') input.blur(); } catch (e) {}
+      void openPersonalHomeSmartSearch(query);
+    }, true);
+
     document.addEventListener('keydown', (event) => {
-      if (!event || (event.key !== 'Enter' && event.key !== ' ')) return;
+      if (!event) return;
+      if (event.key === 'Enter' && !event.isComposing) {
+        const input = event.target && event.target.matches && event.target.matches('input[type="search"], input[inputmode="search"], input[placeholder*="Поиск" i]') ? event.target : null;
+        const form = input && input.closest ? input.closest('form') : null;
+        if (input && isPersonalHomeHeaderSearchForm(form)) {
+          const query = String(input.value || '').trim();
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          if (!query) { toast('Введите запрос для поиска.'); return; }
+          try { input.blur(); } catch (e) {}
+          void openPersonalHomeSmartSearch(query);
+          return;
+        }
+      }
+      if (event.key !== 'Enter' && event.key !== ' ') return;
       const actionEl = event.target && event.target.closest && event.target.closest('[data-rtst-action="open-series-modal"]');
       if (!actionEl) return;
       event.preventDefault();
@@ -4973,8 +5002,7 @@
             <div class="rtst-section-title">Облачный рейтинг видео</div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-community-filter"> Включить и учитывать оценки других пользователей</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-community-contribute"> Отправлять мои оценки контента в облако</label></div>
-            <div class="rtst-small">Передаются только явные действия: оценки «интересно / неинтересно» и явные блокировки каналов или фраз. История просмотров, поисковые запросы, адреса посещённых страниц и данные аккаунта RUTUBE не отправляются. Данные обезличены: случайный ID установки хранится локально, наружу передаётся только его SHA-256-хэш.</div>
-            <div class="rtst-small">Облачная база обновляется автоматически вместе с базой «Что посмотреть?» и вручную кнопкой «Обновить базу» ниже.</div>
+            <div class="rtst-small">в облако Рутубочиста обезличено передаются только оценки «интересно / неинтересно» и явные блокировки каналов или фраз.</div>
           </div>
 
           <div class="rtst-section">
@@ -5731,6 +5759,207 @@
         <span class="rtst-movie-result-rank">совпадение ${match}% · приоритет ${rank}%</span>
       </span>
     </a>`;
+  }
+
+  function isPersonalHomeHeaderSearchForm(form) {
+    if (!form || !form.matches || !settings.enabled || settings.personalHome === false || !(isHomePage() || isHomeFeedPage())) return false;
+    if (form.closest('#rtst-panel, .rtst-modal-backdrop, #rtst-personal-home')) return false;
+    if (form.matches('form[class*="wdp-header-search-line-module__search-line"]')) return true;
+    const input = form.querySelector('input[type="search"], input[inputmode="search"], input[placeholder*="Поиск" i]');
+    return Boolean(input && input.closest('header, [role="banner"], [class*="header-module__mainHeader"], [class*="wdp-header"]'));
+  }
+
+  function normalizePersonalHomeSearchText(value) {
+    return normalize(String(value || ''))
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function personalHomeSearchTokens(value) {
+    const raw = normalizePersonalHomeSearchText(value).split(' ').filter(Boolean);
+    const stop = new Set(['и', 'а', 'но', 'в', 'во', 'на', 'с', 'со', 'из', 'для', 'про', 'по', 'от', 'до', 'о', 'об', 'как', 'что', 'это', 'или', 'the', 'a', 'an', 'of', 'to', 'in', 'on']);
+    const useful = raw.filter((token) => !stop.has(token) && (token.length > 1 || /^\d+$/.test(token)));
+    return useful.length ? useful : raw.filter((token) => token.length > 1 || /^\d+$/.test(token));
+  }
+
+  function personalHomeSearchTokenMatch(a, b) {
+    const left = String(a || '');
+    const right = String(b || '');
+    if (!left || !right) return false;
+    if (left === right) return true;
+    if (left.length < 4 || right.length < 4) return false;
+    const common = Math.min(6, left.length, right.length);
+    const stem = Math.max(4, common - (common >= 6 ? 1 : 0));
+    return left.slice(0, stem) === right.slice(0, stem);
+  }
+
+  function personalHomeSearchQueries(query) {
+    const clean = String(query || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    const simplified = clean
+      .replace(/[«»"'`()\[\]{}]/g, ' ')
+      .replace(/\b(?:смотреть|онлайн|rutube|рутуб)\b/giu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return unique([clean, simplified].filter(Boolean)).slice(0, 2);
+  }
+
+  function personalHomeSearchRelevance(candidate, query) {
+    if (!candidate) return 0;
+    const q = normalizePersonalHomeSearchText(query);
+    const title = normalizePersonalHomeSearchText(candidate.title);
+    const author = normalizePersonalHomeSearchText(candidate.author);
+    if (!q || !title) return 0;
+    if (title === q) return 1;
+
+    const qTokens = personalHomeSearchTokens(q);
+    const titleTokens = personalHomeSearchTokens(title);
+    const authorTokens = personalHomeSearchTokens(author);
+    let matched = 0;
+    for (const token of qTokens) {
+      if (titleTokens.some((candidateToken) => personalHomeSearchTokenMatch(token, candidateToken))) matched += 1;
+    }
+    const coverage = qTokens.length ? matched / qTokens.length : 0;
+    const precision = titleTokens.length ? matched / titleTokens.length : 0;
+    const phrase = title.includes(q) ? (title.startsWith(q) ? 0.97 : 0.93) : 0;
+    const similarity = movieTitleSimilarity(query, candidate.title);
+    let score = Math.max(phrase, similarity, coverage * 0.78 + Math.min(1, precision * 1.5) * 0.14);
+
+    if (coverage === 1 && qTokens.length > 1) score = Math.max(score, 0.88 + Math.min(0.06, precision * 0.06));
+    if (qTokens.length === 1 && matched === 1) score = Math.max(score, titleTokens[0] && personalHomeSearchTokenMatch(qTokens[0], titleTokens[0]) ? 0.84 : 0.74);
+
+    // Поиск по названию канала тоже полезен, но канал не должен обгонять точное
+    // совпадение названия ролика.
+    if (author && qTokens.length) {
+      let authorMatched = 0;
+      for (const token of qTokens) {
+        if (authorTokens.some((candidateToken) => personalHomeSearchTokenMatch(token, candidateToken))) authorMatched += 1;
+      }
+      const authorCoverage = authorMatched / qTokens.length;
+      if (authorCoverage === 1) score = Math.max(score, 0.66);
+      else if (authorCoverage >= 0.5) score = Math.max(score, 0.48 * authorCoverage);
+    }
+    return Math.max(0, Math.min(1, score));
+  }
+
+  function scorePersonalHomeSearchCandidate(raw, query, evidence = {}) {
+    const candidate = RutubeCandidateScorer.normalize(raw, { source: 'search', queryKey: evidence.queryKey || query });
+    if (!candidate) return null;
+    if (RutubeCandidateScorer.blockedChannel(candidate)) return null;
+    if (containsBlocked(`${candidate.title} ${candidate.author || ''}`, allBlockedWords())) return null;
+    if (settings.hideShorts) {
+      const shortText = normalize([candidate.url, candidate.item && candidate.item.type, candidate.item && candidate.item.content_type, candidate.item && candidate.item.video_type].filter(Boolean).join(' '));
+      if (/\/shorts?\//i.test(String(candidate.url || '')) || /(?:^|\s)shorts?(?:\s|$)/i.test(shortText)) return null;
+    }
+    const interest = RutubeCandidateScorer.interest(candidate);
+    if (interest.personalScore < 0) return null;
+
+    let score = personalHomeSearchRelevance(candidate, query);
+    if (score < PERSONAL_HOME_SEARCH_MIN_MATCH) return null;
+    score -= movieCandidateGarbagePenalty(candidate.title, [query]);
+
+    // Короткие случайные фрагменты в обычном поиске RUTUBE часто всплывают выше
+    // полноценного результата. Если пользователь сам не просил трейлер/тизер/фрагмент,
+    // слегка прижимаем их ещё и по длительности.
+    const queryNorm = normalize(query);
+    if (candidate.duration != null && candidate.duration < 90 && !/(?:трейлер|trailer|тизер|teaser|фрагмент|clip|shorts?)/iu.test(queryNorm)) score -= 0.10;
+    const sourceIndex = Math.max(0, Number(evidence.sourceIndex) || 0);
+    score += Math.max(0, 0.04 * (1 - Math.min(40, sourceIndex) / 40));
+    score = Math.max(0, Math.min(1, score));
+    if (score < PERSONAL_HOME_SEARCH_MIN_MATCH) return null;
+    return { ...candidate, baseScore: score, score };
+  }
+
+  function finalizePersonalHomeSearchRanking(candidates) {
+    const list = (candidates || []).filter(Boolean);
+    const maxLikes = Math.max(0, ...list.map((x) => Number(x.likes) || 0));
+    const maxViews = Math.max(0, ...list.map((x) => Number(x.views) || 0));
+    for (const item of list) {
+      const ranked = RutubeCandidateScorer.movieRank(item, { maxLikes, maxViews });
+      item.rankScore = ranked.rankScore;
+      item.support = ranked.support;
+      item.history = ranked.history;
+      item.interest = ranked.interest;
+      if (personalHomeRuntime.profile) {
+        const affinity = RutubeCandidateScorer.homeRank(item, personalHomeRuntime.profile, { maxLikes, maxViews });
+        item.rankScore = Math.max(0, Math.min(1,
+          item.rankScore + Number(affinity.authorAffinity || 0) * 0.025 + Number(affinity.topicAffinity || 0) * 0.03
+        ));
+      }
+    }
+    return list.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || (b.likes || 0) - (a.likes || 0));
+  }
+
+  async function resolvePersonalHomeSearch(query) {
+    const queries = personalHomeSearchQueries(query);
+    const map = new Map();
+    for (const apiQuery of queries) {
+      let items = [];
+      try { items = await RutubeApi.searchVideos(apiQuery, { page: 1, limit: 50, cacheTtlMs: 8 * 60 * 1000 }); }
+      catch (e) { items = []; }
+      items.forEach((raw, index) => {
+        const candidate = scorePersonalHomeSearchCandidate(raw, query, { queryKey: apiQuery, sourceIndex: index });
+        if (!candidate) return;
+        const key = candidate.id || candidate.url;
+        const old = map.get(key);
+        map.set(key, old ? RutubeCandidateScorer.mergeEvidence(old, candidate) : candidate);
+      });
+    }
+    const candidates = finalizePersonalHomeSearchRanking([...map.values()]).slice(0, PERSONAL_HOME_SEARCH_RESULTS_LIMIT);
+    return { query: String(query || '').trim(), candidates };
+  }
+
+  function renderPersonalHomeSearchModal(modal, query, candidates = null, error = '') {
+    if (!modal) return;
+    const list = Array.isArray(candidates) ? candidates : null;
+    const rows = list && list.length
+      ? list.map((candidate, index) => renderRutubeMovieResult(candidate, index === 0)).join('')
+      : '';
+    const status = list === null
+      ? '<div class="rtst-movie-results-note" style="padding:14px 0">Ищу и сортирую результаты…</div>'
+      : rows
+        ? `<div class="rtst-movie-results-list">${rows}</div>`
+        : `<div class="rtst-movie-results-note" style="padding:14px 0">${escapeHtml(error || 'Подходящих результатов не найдено.')}</div>`;
+    modal.innerHTML = `
+      <div class="rtst-modal rtst-movie-results-modal" role="dialog" aria-modal="true">
+        <div class="rtst-modal-head">
+          <div>
+            ${modalTitleHtml('Поиск Рутубочиста')}
+            <div class="rtst-movie-results-note">Запрос: ${escapeHtml(query)}${list ? ` · найдено: ${list.length}` : ''}</div>
+          </div>
+          <button type="button" data-rtst-action="close-movie-results" aria-label="Закрыть">×</button>
+        </div>
+        <div class="rtst-modal-body">
+          ${status}
+          <div class="rtst-movie-results-footer">
+            <button type="button" data-rtst-action="movie-search" data-rtst-query="${escapeAttribute(query)}">Обычный поиск RUTUBE</button>
+          </div>
+        </div>
+      </div>`;
+    bindRtstThumbnailFallbacks(modal);
+  }
+
+  async function openPersonalHomeSmartSearch(query) {
+    const clean = String(query || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const seq = ++personalHomeSearchRuntime.seq;
+    document.querySelectorAll('.rtst-personal-search-backdrop').forEach((el) => el.remove());
+    const modal = document.createElement('div');
+    modal.className = 'rtst-modal-backdrop rtst-movie-results-backdrop rtst-personal-search-backdrop';
+    modal.dataset.rtstSearchSeq = String(seq);
+    renderPersonalHomeSearchModal(modal, clean, null);
+    document.documentElement.appendChild(modal);
+    modalOpenedAt = Date.now();
+
+    try {
+      const resolved = await resolvePersonalHomeSearch(clean);
+      if (seq !== personalHomeSearchRuntime.seq || !modal.isConnected) return;
+      renderPersonalHomeSearchModal(modal, clean, resolved.candidates || []);
+    } catch (e) {
+      if (seq !== personalHomeSearchRuntime.seq || !modal.isConnected) return;
+      renderPersonalHomeSearchModal(modal, clean, [], 'Поиск через API RUTUBE сейчас не ответил.');
+    }
   }
 
   function openRutubeMovieResults(record, resolved) {
