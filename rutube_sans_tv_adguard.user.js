@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.5.23
+// @version      1.5.24
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -39,7 +39,7 @@
   const VIEW_COMPLETED_TTL_MS = 730 * 24 * 60 * 60 * 1000;
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
-  const UI_VERSION = '1.5.23';
+  const UI_VERSION = '1.5.24';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -3006,6 +3006,13 @@
         visibility: hidden !important;
         opacity: 0 !important;
         pointer-events: none !important;
+      }
+
+      /* RUTUBE добавил в шапку меню «Приложение». Убираем весь контейнер
+         вместе с вертикальным разделителем: внутри есть и desktop, и mobile-кнопки.
+         CSS срабатывает сразу и после SPA-переходов, без новых обходов DOM. */
+      html[data-rtst-enabled="1"] .wdp-header-right-module__wrapper [class*="wdp-header-application-module__wrapper"] {
+        display: none !important;
       }
 
       .rtst-showcase-banner-hidden {
