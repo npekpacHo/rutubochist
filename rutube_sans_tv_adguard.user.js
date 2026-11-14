@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.5.22
+// @version      1.5.23
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -39,7 +39,7 @@
   const VIEW_COMPLETED_TTL_MS = 730 * 24 * 60 * 60 * 1000;
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
-  const UI_VERSION = '1.5.22';
+  const UI_VERSION = '1.5.23';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -4224,6 +4224,33 @@
         border: 1px solid var(--rtst-ui-border-soft) !important;
         box-shadow: var(--rtst-ui-shadow) !important;
       }
+
+      /* Единый набор встроенных Tabler-иконок. SVG располагаются в самом скрипте. */
+      .rtst-inline-icon { display: inline-block !important; flex: 0 0 auto !important; width: 18px !important; height: 18px !important; fill: none !important; stroke: currentColor !important; vertical-align: middle !important; pointer-events: none !important; }
+      .rtst-modal .rtst-icon-actions .rtst-mini-icon-btn svg,
+      .rtst-modal .rtst-icon-actions .rtst-title-icon-btn svg { width: 19px !important; height: 19px !important; display: block !important; }
+      .rtst-modal .rtst-icon-actions .rtst-title-icon-btn { flex: 0 0 auto !important; }
+      .rtst-modal .rtst-movie-search-btn { gap: 6px !important; }
+      .rtst-modal .rtst-movie-google-btn svg { width: 17px !important; height: 17px !important; }
+
+      /* Персональная главная: подписанная кнопка поиска вместо штатной лупы. */
+      html[data-rtst-personal-home="1"] form.rtst-personal-search-form > button[type="submit"]:not(.rtst-personal-find-btn) { display: none !important; }
+      html[data-rtst-personal-home="1"] form.rtst-personal-search-form > .rtst-personal-find-btn {
+        appearance: none !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 6px !important;
+        flex: 0 0 auto !important; align-self: center !important; min-width: 72px !important; min-height: 32px !important;
+        padding: 5px 10px !important; margin: 0 1px 0 0 !important; box-sizing: border-box !important;
+        background: var(--rtst-ui-surface-2) !important; border: 1px solid var(--rtst-ui-border) !important; border-radius: 8px !important;
+        color: var(--rtst-ui-text) !important; font: 600 12px/1.2 Arial,sans-serif !important; white-space: nowrap !important;
+        cursor: pointer !important; box-shadow: none !important;
+      }
+      html[data-rtst-personal-home="1"] form.rtst-personal-search-form > .rtst-personal-find-btn:hover { background: var(--rtst-ui-hover) !important; }
+      html[data-rtst-personal-home="1"] form.rtst-personal-search-form > .rtst-personal-find-btn svg { width: 17px !important; height: 17px !important; }
+      @media (max-width: 680px) {
+        html[data-rtst-personal-home="1"] form.rtst-personal-search-form > .rtst-personal-find-btn { min-width: 40px !important; width: 40px !important; min-height: 36px !important; padding: 6px !important; }
+        html[data-rtst-personal-home="1"] form.rtst-personal-search-form > .rtst-personal-find-btn span { display: none !important; }
+        .rtst-actions.rtst-backup-actions .rtst-icon-actions .rtst-title-icon-btn { flex: 0 0 44px !important; width: 44px !important; min-width: 44px !important; max-width: 44px !important; height: 44px !important; min-height: 44px !important; max-height: 44px !important; padding: 0 !important; }
+      }
+
     `;
 
     const inject = () => {
@@ -4824,6 +4851,19 @@
     }, true);
 
     document.addEventListener('click', (event) => {
+      const findBtn = event.target && event.target.closest && event.target.closest('.rtst-personal-find-btn');
+      if (findBtn) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const form = findBtn.closest('form');
+        if (!isPersonalHomeHeaderSearchForm(form)) return;
+        const input = form.querySelector('input[type="search"], input[inputmode="search"], input[placeholder*="Поиск" i]');
+        const query = String(input && input.value || '').trim();
+        if (!query) { toast('Введите запрос для поиска.'); if (input) input.focus(); return; }
+        try { if (input && typeof input.blur === 'function') input.blur(); } catch (e) {}
+        void openPersonalHomeSmartSearch(query);
+        return;
+      }
       const linkEl = event.target && event.target.closest && event.target.closest('a[href]');
       if (linkEl && shouldBlockEridLink(linkEl)) {
         event.preventDefault();
@@ -5020,10 +5060,10 @@
               <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="channels" title="Открыть список каналов">Каналы <span class="rtst-count" id="rtst-channel-count"></span></button>
               <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="words" title="Открыть список фраз">Фразы <span class="rtst-count" id="rtst-word-count"></span></button>
               <div class="rtst-icon-actions" aria-label="Импорт, экспорт и очистка списков">
-                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="export-settings" title="Экспортировать настройки и списки">💾</button>
-                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="import-settings" title="Импортировать настройки и списки">📂</button>
-                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn rtst-danger" data-rtst-action="reset-user" title="Очистить личные списки">🗑</button>
-				<button type="button" class="rtst-title-icon-btn" data-rtst-action="reset-view-history" title="Очистить историю просмотров">👁️‍🗨️</button>
+                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="export-settings" title="Экспортировать настройки и списки" aria-label="Экспортировать настройки и списки">${rtstTablerIconSvg('download')}</button>
+                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="import-settings" title="Импортировать настройки и списки" aria-label="Импортировать настройки и списки">${rtstTablerIconSvg('upload')}</button>
+                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn rtst-danger" data-rtst-action="reset-user" title="Очистить личные списки" aria-label="Очистить личные списки">${rtstTablerIconSvg('trash-x')}</button>
+				<button type="button" class="rtst-title-icon-btn" data-rtst-action="reset-view-history" title="Очистить историю просмотров" aria-label="Очистить историю просмотров">${rtstTablerIconSvg('history-off')}</button>
               </div>
               <input type="file" id="rtst-import-file" accept="application/json,.json">
             </div>
@@ -5186,7 +5226,7 @@
         <span class="rtst-movie-search-line">
           <span class="rtst-movie-search-label">Искать в:</span>
           <button type="button" class="rtst-movie-search-btn rtst-movie-rutube-btn" data-rtst-action="movie-smart-search" data-rtst-movie-key="${escapeAttribute(smartKey)}" data-rtst-query="${escapeAttribute(query)}" data-state="idle" title="Найти варианты на RUTUBE и выделить наиболее удачный">▶ RUTUBE</button>
-          <button type="button" class="rtst-movie-search-btn rtst-movie-google-btn" data-rtst-action="movie-search-google" data-rtst-query="${escapeAttribute(query)}" data-state="${googleOk ? 'ok' : 'bad'}" title="${escapeAttribute(googleTitle)}" ${googleOk ? '' : 'disabled'}>🔎 Google</button>
+          <button type="button" class="rtst-movie-search-btn rtst-movie-google-btn" data-rtst-action="movie-search-google" data-rtst-query="${escapeAttribute(query)}" data-state="${googleOk ? 'ok' : 'bad'}" title="${escapeAttribute(googleTitle)}" ${googleOk ? '' : 'disabled'}>${rtstTablerIconSvg('brand-google')}<span>Google</span></button>
         </span>
       </div>`;
   }
@@ -5506,6 +5546,23 @@
     });
   }
 
+
+  // Tabler SVG берём из самого userscript: ни CDN, ни внешних шрифтов,
+  // ни разрешений в белых списках для интерфейсных кнопок не требуется.
+  function rtstTablerIconSvg(name, extraClass = 'rtst-inline-icon') {
+    const shapes = {
+      'brand-google': '<path d="M20.945 11a9 9 0 1 1 -3.284 -5.997l-2.655 2.392a5.5 5.5 0 1 0 2.119 6.605h-4.125v-3h7.945"/>',
+      'search': '<path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/>',
+      'download': '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>',
+      'upload': '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 9l5 -5l5 5"/><path d="M12 4l0 12"/>',
+      'trash-x': '<path d="M4 7h16"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/><path d="M10 12l4 4m0 -4l-4 4"/>',
+      'history-off': '<path d="M3.05 11a8.975 8.975 0 0 1 2.54 -5.403m2.314 -1.697a9 9 0 0 1 12.113 12.112m-1.695 2.312a9 9 0 0 1 -14.772 -3.324m-.5 5v-5h5"/><path d="M3 3l18 18"/>'
+    };
+    if (!Object.prototype.hasOwnProperty.call(shapes, name)) return '';
+    const cls = escapeAttribute(String(extraClass || 'rtst-inline-icon'));
+    return `<svg class="${cls}" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" d="M0 0h24v24H0z" fill="none"/>${shapes[name]}</svg>`;
+  }
+
   function interestIconSvg(signal) {
     if (Number(signal) < 0) {
       return '<svg class="rtst-interest-icon rtst-interest-icon-off" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M3 3l18 18"/><path d="M19.5 12.572l-1.5 1.428m-2 2l-4 4l-7.5 -7.428a5 5 0 0 1 -1.288 -5.068a4.976 4.976 0 0 1 1.788 -2.504m3 -1c1.56 0 3.05 .727 4 2a5 5 0 1 1 7.5 6.572"/></svg>';
@@ -5759,6 +5816,35 @@
         <span class="rtst-movie-result-rank">совпадение ${match}% · приоритет ${rank}%</span>
       </span>
     </a>`;
+  }
+
+
+  function syncPersonalHomeFindButton() {
+    const active = Boolean(settings.enabled && settings.personalHome !== false && (isHomePage() || isHomeFeedPage()));
+    document.querySelectorAll('form.rtst-personal-search-form').forEach((form) => {
+      if (!active || !isPersonalHomeHeaderSearchForm(form)) {
+        form.classList.remove('rtst-personal-search-form');
+        form.querySelectorAll('.rtst-personal-find-btn').forEach((btn) => btn.remove());
+      }
+    });
+    if (!active) return;
+
+    const form = document.querySelector('form[class*="wdp-header-search-line-module__search-line"]');
+    if (!isPersonalHomeHeaderSearchForm(form)) return;
+    const originalInput = form.querySelector('input[type="search"], input[inputmode="search"], input[placeholder*="Поиск" i]');
+    if (!originalInput) return;
+    form.classList.add('rtst-personal-search-form');
+    let button = form.querySelector(':scope > .rtst-personal-find-btn');
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'rtst-personal-find-btn';
+      button.title = 'Найти через Рутубочист';
+      button.setAttribute('aria-label', 'Найти через Рутубочист');
+      button.setAttribute('data-rtst-ui', '1');
+      button.innerHTML = `${rtstTablerIconSvg('search')}<span>Найти</span>`;
+      form.appendChild(button);
+    }
   }
 
   function isPersonalHomeHeaderSearchForm(form) {
@@ -9435,6 +9521,7 @@
     syncRootFlags();
     createPanel();
     syncPersonalHomeHeaderTools();
+    syncPersonalHomeFindButton();
     protectRtstUiFromCleanup(document);
     bindRtstThumbnailFallbacks(document);
     syncRutubePopupCloseProxy();
