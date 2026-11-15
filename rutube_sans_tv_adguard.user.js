@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.5.24
+// @version      1.6.1
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
+// @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiM3Njc2NzYiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBzdHJva2U9Im5vbmUiIGQ9Ik0wIDBoMjR2MjRIMHoiIGZpbGw9Im5vbmUiLz48cGF0aCBkPSJNMTEgN2g4YTIgMiAwIDAgMSAyIDJ2OG0tMS4xNzggMi44MjRjLS4yNSAuMTEzIC0uNTI5IC4xNzYgLS44MjIgLjE3NmgtMTRhMiAyIDAgMCAxIC0yIC0ydi05YTIgMiAwIDAgMSAyIC0yaDIiLz48cGF0aCBkPSJNMTYgM2wtNCA0bC00IC00Ii8+PHBhdGggZD0iTTMgM2wxOCAxOCIvPjwvc3ZnPg==
 // @homepageURL  https://npekpacho.github.io/rutubochist/
 // @supportURL   https://github.com/npekpacHo/rutubochist/issues
 // @updateURL    https://npekpacho.github.io/rutubochist/rutube_sans_tv_adguard.user.js
@@ -39,7 +40,8 @@
   const VIEW_COMPLETED_TTL_MS = 730 * 24 * 60 * 60 * 1000;
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
-  const UI_VERSION = '1.5.24';
+  const localObjectCache = new Map();
+  const UI_VERSION = '1.6.1';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -101,15 +103,61 @@
   ];
 
   const SETTINGS_DEFAULTS = {
-    enabled: true, showHidden: false, hideSideMenuPolitics: true, hideShorts: true, hardRemove: false,
+    enabled: true, showHidden: false, hideSideMenuPolitics: true, hideShorts: true,
     cleanRutubeChrome: true, cleanWatchPage: true, disableAutoplay: true, hideComments: false, hideVideoInfo: false,
     stripPlayerAds: true, unlockContextMenu: true, swipeVideoVolume: true, autoFullscreenOnRotate: false, hideVpnPopup: true, dimSearchTrash: true, markWatchedVideos: true, seriesNavigator: true, personalHome: true, hideWatchedPersonalHome: true,
     useCommunityFilter: false, contributeCommunitySignals: true,
-    safeRouterPatch060: true, safeDelayedScan070: true,
+    performanceMode: 'auto',
     blockedChannels: DEFAULT_BLOCKED_CHANNELS, blockedWords: DEFAULT_BLOCKED_WORDS, userChannels: [], userWords: []
   };
 
   let settings = loadSettings();
+
+  // Режим производительности не отключает функции Рутубочиста. Он меняет
+  // только расписание несрочных обходов и размер порций при большом числе карточек.
+  // Автоопределение намеренно НЕ использует профилирование или сетевую телеметрию.
+  let autoPerformanceChoice = null;
+  function chooseAutomaticPerformanceMode() {
+    if (autoPerformanceChoice) return autoPerformanceChoice;
+    let mobile = false;
+    let saveData = false;
+    try {
+      mobile = Boolean(navigator.userAgentData && navigator.userAgentData.mobile) ||
+        /android|iphone|ipad|ipod|mobile/i.test(String(navigator.userAgent || ''));
+      saveData = Boolean(navigator.connection && navigator.connection.saveData);
+    } catch (e) {}
+    const memory = Number(navigator.deviceMemory) || 0;
+    const cores = Number(navigator.hardwareConcurrency) || 0;
+    // На Android/iOS с неопределённой конфигурацией выбираем щадящий режим.
+    // Производительные мобильные устройства (>= 6 ГБ и >= 6 потоков)
+    // могут работать в обычном режиме, если не включён Save-Data.
+    const weakHardware = (memory > 0 && memory <= 4) || (cores > 0 && cores <= 4);
+    const capableMobile = mobile && memory >= 6 && cores >= 6;
+    autoPerformanceChoice = (saveData || weakHardware || (mobile && !capableMobile)) ? 'economy' : 'normal';
+    return autoPerformanceChoice;
+  }
+
+  function effectivePerformanceMode() {
+    const requested = settings && settings.performanceMode;
+    return requested === 'economy' ? 'economy' : chooseAutomaticPerformanceMode();
+  }
+
+  // Два коротких пояснения намеренно одинаковы по длине.
+  // Высота блока определяется реальным текстом, без пустого резерва.
+  function performanceModeStatusText() {
+    return settings.performanceMode === 'economy'
+      ? 'Лайт: скрипт снижает нагрузку за счёт более редкой обработки выдачи.'
+      : 'Авто: скрипт сам выбирает нагрузку с учётом возможностей устройства.';
+  }
+
+  function syncPerformanceModeStatus() {
+    const selected = settings.performanceMode === 'economy' ? 'economy' : 'auto';
+    document.querySelectorAll('input[name="rtst-performance-mode"]').forEach((radio) => {
+      radio.checked = radio.value === selected;
+    });
+    const status = document.getElementById('rtst-performance-mode-status');
+    if (status) status.textContent = performanceModeStatusText();
+  }
 
   // Рутубочист не должен жить в собственной вечной «тёмной теме». Берём
   // фактически активную тему RUTUBE и помечаем корневой элемент. Это работает
@@ -214,12 +262,34 @@
       rutubeThemeObserver = new MutationObserver((mutations) => {
         for (const mutation of mutations) {
           if (mutation.type === 'attributes' && mutation.attributeName === 'data-themeid') {
-            scheduleRutubeThemeSync(0);
+            const changedTheme = normalizeRutubeTheme(mutation.target.getAttribute('data-themeid'));
+            if (!changedTheme || changedTheme !== document.documentElement.dataset.rtstTheme) {
+              scheduleRutubeThemeSync(0);
+            }
             return;
           }
-          if (mutation.type === 'childList' && (mutation.addedNodes.length || mutation.removedNodes.length)) {
-            scheduleRutubeThemeSync(35);
-            return;
+          if (mutation.type === 'childList') {
+            // Сам DOM RUTUBE меняется постоянно, но тема при этом почти никогда.
+            // Проверяем только вставку/удаление theme-provider, а не каждую карточку.
+            for (const node of mutation.addedNodes) {
+              if (!node || node.nodeType !== 1 || isRtstUiElement(node)) continue;
+              const provider = node.hasAttribute && node.hasAttribute('data-themeid')
+                ? node : (node.querySelector && node.querySelector('[data-themeid]'));
+              if (provider && normalizeRutubeTheme(provider.getAttribute('data-themeid')) !==
+                  document.documentElement.dataset.rtstTheme) {
+                scheduleRutubeThemeSync(35);
+                return;
+              }
+            }
+            // Удалённый theme-provider иногда меняет преобладающую тему.
+            for (const node of mutation.removedNodes) {
+              if (!node || node.nodeType !== 1 || isRtstUiElement(node)) continue;
+              if ((node.hasAttribute && node.hasAttribute('data-themeid')) ||
+                  (node.querySelector && node.querySelector('[data-themeid]'))) {
+                scheduleRutubeThemeSync(35);
+                return;
+              }
+            }
           }
         }
       });
@@ -245,16 +315,16 @@
   let scanMaxTimer = null;
   let observer = null;
   let lastUrl = location.href;
-  let hiddenCount = 0;
-  let removedCount = 0;
   let suspendScanUntil = 0;
   let lastUserGestureAt = 0;
   let nextAutoplayBlockUntil = 0;
   let lastVideoEndedAt = 0;
   let autoplayGuardInstalled = false;
+  const originalAutoplayAttributes = new WeakMap();
+  const manuallyStartedVideos = new WeakMap();
   let modalOpenedAt = 0; 
-  let panelSleepTimer = null;
   let lastVideoContextId = '';
+  let lastPlayOptionsVideo = null;
 
   const MOVIE_DB_BASE_URLS = [
     'https://npekpacho.github.io/rutubochist/movies/',
@@ -265,6 +335,7 @@
   const MOVIE_DB_CACHE_KEY = 'rtstMovieDbCache:v1';
   const MOVIE_DB_AUTO_CHECK_KEY = 'rtstMovieDbAutoCheck:v1';
   const MOVIE_DB_UPDATE_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
+  const MOVIE_DB_RETRY_INTERVAL_MS = 60 * 60 * 1000;
   const MOVIE_DB_SUNDAY_CHECK_HOUR = 12;
   const MOVIE_DB_REQUEST_TIMEOUT_MS = 20 * 1000;
 
@@ -278,7 +349,6 @@
   const COMMUNITY_SIGNAL_URL = 'https://npekpacho.ru/wp-json/rutubochist/v1/signal';
   const COMMUNITY_CACHE_KEY = 'rtstCommunityCache:v1';
   const COMMUNITY_QUEUE_KEY = 'rtstCommunitySignalQueue:v1';
-  const COMMUNITY_CHECK_KEY = 'rtstCommunityCheck:v1';
   const COMMUNITY_CLIENT_KEY = 'rtstCommunityClient:v1';
   const VIDEO_INTEREST_KEY = 'rtstVideoInterest:v1';
   const COMMUNITY_REQUEST_TIMEOUT_MS = 10 * 1000;
@@ -289,17 +359,11 @@
     version: 0, savedAt: 0, generatedAt: '', source: '',
     channels: [], channelIds: [], words: [], videoInterest: {}
   };
-  const PANEL_ICON_CACHE_KEY = 'rtstPanelIconCache:v1';
-  const PANEL_ICON_MAX_CACHE_BYTES = 260 * 1024;
-  const PANEL_ICON_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
-  const PANEL_ICON_URLS = [
-    'https://npekpacho.github.io/rutubochist/rutubochist-icon.svg',
-    'https://npekpacho.github.io/rutubochist/icon.svg',
-    'https://raw.githubusercontent.com/npekpacHo/rutubochist/main/rutubochist-icon.svg',
-    'https://raw.githubusercontent.com/npekpacHo/rutubochist/main/icon.svg'
-  ];
   const PROJECT_URL = 'https://github.com/npekpacHo/rutubochist';
+  const PIKABU_PROJECT_URL = 'https://pikabu.ru/reply-stories/14069975';
   const movieCache = { index: null, batches: new Map(), currentIndex: 0, currentBatch: null, source: 'none', savedAt: 0 };
+  let movieBatchRenderSeq = 0;
+  let movieDbRefreshInFlight = null;
   const MOVIE_SMART_SEARCH_CACHE_TTL_MS = 30 * 60 * 1000;
   const MOVIE_SMART_RESULTS_LIMIT = 5;
   const MOVIE_SMART_DETAIL_LIMIT = 5;
@@ -313,9 +377,8 @@
   const PERSONAL_HOME_SEARCH_MIN_MATCH = 0.34;
   const personalHomeSearchRuntime = { seq: 0 };
   let githubState = { state: 'unknown', checkedAt: 0, message: '' };
+  let githubCheckInFlight = null;
   let movieDbLastRemoteSource = 'none';
-  let panelIconCache = { src: '', source: 'fallback', savedAt: 0 };
-  let panelIconFetchStarted = false;
 
   const SERIES_API_TIMEOUT_MS = 6500;
   const SERIES_MAX_PLAYLIST_PAGES = 8;
@@ -329,12 +392,16 @@
 
   const PERSONAL_HOME_REFRESH_MS = 12 * 60 * 1000;
   const PERSONAL_HOME_RENDER_CACHE_KEY = 'rtstPersonalHomeRenderCache:v1';
-  const PERSONAL_HOME_RENDER_CACHE_SCHEMA = 1;
+  const PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY = 'rtstPersonalHomeRenderCacheDirty:v1';
+  const PERSONAL_HOME_RENDER_CACHE_SCHEMA = 3;
   const PERSONAL_HOME_RENDER_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   const PERSONAL_HOME_RENDER_CACHE_MAX_HTML = 1500 * 1024;
   const PERSONAL_HOME_HISTORY_SEEDS = 8;
   const PERSONAL_HOME_RELATED_SEEDS = 4;
   const PERSONAL_HOME_FEED_RESOURCES = 6;
+  const PERSONAL_HOME_CONTINUE_HIDDEN_PREFIX = 'rtstPersonalHomeContinueHidden:v1:';
+  const PERSONAL_HOME_EMPTY_HTML = '<div class="rtst-ph-empty">Пока недостаточно данных для персональной ленты. Несколько просмотров и оценок это исправят.</div>';
+  const personalHomeContinueHiddenInMemory = new Set();
   const personalHomeRuntime = {
     seq: 0, loading: false, builtAt: 0, html: '', mount: null, error: '', profile: null, renderToken: '',
     diskLoaded: false, cacheDirty: false
@@ -344,6 +411,7 @@
   // Идея отделить API-интерфейс от потребителей подсмотрена у Rupoop/ApiInterfaces.kt;
   // реализация здесь своя и не требует внешних сервисов или библиотек.
   const rutubeApiRuntime = { cache: new Map() };
+  const RUTUBE_API_CACHE_MAX = 300;
   const RutubeApi = Object.freeze({
     request: (url, options = {}) => rutubeApiRequest(url, options),
     video: (videoId) => rutubeApiRequest(`/api/video/${encodeURIComponent(String(videoId || '').trim())}/?format=json`, {
@@ -570,49 +638,70 @@
     }
   });
 
+  function mergeSettings(saved, base = SETTINGS_DEFAULTS) {
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Некорректный формат настроек.');
+    const next = { ...base };
+    for (const [key, initial] of Object.entries(SETTINGS_DEFAULTS)) {
+      if (key === 'enabled') continue;
+      const value = saved[key];
+      if (typeof initial === 'boolean' && typeof value === 'boolean') next[key] = value;
+      if (Array.isArray(initial) && Array.isArray(value)) {
+        next[key] = unique(value.filter((entry) => typeof entry === 'string'));
+      }
+    }
+    if (['auto', 'normal', 'economy'].includes(saved.performanceMode)) {
+      next.performanceMode = saved.performanceMode === 'economy' ? 'economy' : 'auto';
+    }
+    // В старых файлах мог сохраниться только один из двух параметров очистки.
+    if (typeof saved.cleanRutubeChrome === 'boolean' || typeof saved.hideSideMenuPolitics === 'boolean') {
+      next.cleanRutubeChrome = next.hideSideMenuPolitics = saved.cleanRutubeChrome === true || saved.hideSideMenuPolitics === true;
+    }
+    // В 1.3.34 минус-слова Google по ошибке попали в общий фильтр.
+    const googleExcludes = new Set(GOOGLE_SEARCH_EXCLUDE_WORDS.map(normalize));
+    next.blockedWords = next.blockedWords.filter((word) => !googleExcludes.has(normalize(word)));
+    return next;
+  }
+
   function loadSettings() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
-      if (!raw) return structuredCloneSafe(SETTINGS_DEFAULTS);
-      const saved = JSON.parse(raw);
-      const merged = {
-        ...structuredCloneSafe(SETTINGS_DEFAULTS), ...saved,
-        blockedChannels: unique([...(saved.blockedChannels || DEFAULT_BLOCKED_CHANNELS)]),
-        blockedWords: unique([...(saved.blockedWords || DEFAULT_BLOCKED_WORDS)]),
-        userChannels: unique([...(saved.userChannels || [])]), userWords: unique([...(saved.userWords || [])])
-      };
-      merged.hardRemove = false;
-
-      // С 1.5.11 глобальный выключатель из интерфейса удалён: после выключения
-      // исчезал и единственный вход в настройки. Сам userscript включается/выключается
-      // штатно в менеджере userscript'ов, поэтому старое enabled=false не переносим.
-      merged.enabled = true;
-
-      // В 1.3.34 поисковые минус-слова ошибочно попали в общий список фильтрации.
-      // Держим их отдельно, чтобы Google-запрос не был простынёй, а лента не теряла
-      // нормальные ролики только потому, что кто-то написал «трейлер» в названии.
-      const googleExcludeSet = new Set(GOOGLE_SEARCH_EXCLUDE_WORDS.map((word) => normalize(word)));
-      merged.blockedWords = unique(merged.blockedWords || DEFAULT_BLOCKED_WORDS).filter((word) => !googleExcludeSet.has(normalize(word)));
-
-      if (typeof saved.cleanRutubeChrome !== 'boolean' && typeof saved.hideSideMenuPolitics === 'boolean') {
-        merged.cleanRutubeChrome = saved.hideSideMenuPolitics;
-      }
-      if (typeof saved.hideSideMenuPolitics !== 'boolean' && typeof saved.cleanRutubeChrome === 'boolean') {
-        merged.hideSideMenuPolitics = saved.cleanRutubeChrome;
-      }
-      return merged;
+      return mergeSettings(raw ? JSON.parse(raw) : {});
     } catch (e) {
-      console.warn('[RUTUBE Sans TV] Не удалось прочитать настройки:', e);
-      return structuredCloneSafe(SETTINGS_DEFAULTS);
+      console.warn('[Рутубочист] Не удалось прочитать настройки:', e);
+      return mergeSettings({});
     }
   }
 
   function saveSettings() {
-    localStorage.setItem(STORE_KEY, JSON.stringify(settings));
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(settings));
+      return true;
+    } catch (e) {
+      toast('Хранилище недоступно. Настройки действуют до перезагрузки страницы.');
+      return false;
+    }
   }
 
-  function structuredCloneSafe(obj) {
-    return JSON.parse(JSON.stringify(obj));
+  function readLocalObject(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      const cached = localObjectCache.get(key);
+      if (cached && cached.raw === raw) return cached.data;
+      const parsed = raw ? JSON.parse(raw) : null;
+      const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      localObjectCache.set(key, { raw, data });
+      return data;
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function writeLocalObject(key, data) {
+    try {
+      const raw = JSON.stringify(data);
+      localStorage.setItem(key, raw);
+      localObjectCache.set(key, { raw, data });
+    } catch (e) {}
   }
 
   function unique(arr) {
@@ -661,7 +750,6 @@
       className = '',
       dataKey = '',
       reason = '',
-      count = false,
       force = false
     } = {}) {
       if (!el || isRtstUiElement(el) || isProtectedHeader(el)) return false;
@@ -671,7 +759,6 @@
       if (dataKey) el.dataset[dataKey] = '1';
       if (reason) this.setReason(el, reason);
       if (className) el.classList.add(className);
-      if (count) hiddenCount += 1;
       return true;
     },
 
@@ -738,9 +825,10 @@
     }
 
     function isPlayOptionsUrl(url) {
+      if (!url || !/\/api\/play\/options\//i.test(url)) return false;
       try {
         const u = new URL(url, location.href);
-        return /(^|\.)rutube\.ru$/i.test(u.hostname) && u.pathname.includes('/api/play/options');
+        return /(^|\.)rutube\.ru$/i.test(u.hostname) && /^\/api\/play\/options\//i.test(u.pathname);
       } catch (e) {
         return false;
       }
@@ -932,6 +1020,13 @@
       }
     }
 
+    function rememberPlaybackContext(url, pageUrl) {
+      const id = getPlayOptionsVideoId(url);
+      if (!looksLikeRutubeVideoId(id) || pageUrl !== location.href) return;
+      lastPlayOptionsVideo = { id, url: pageUrl };
+      notifyVideoContextChange(id, 'play-options-api');
+    }
+
     function getRutubePageVideoInfo() {
       try {
         const u = new URL(location.href);
@@ -1010,7 +1105,6 @@
         window.__rtstPlayOptionsHistory = window.__rtstPlayOptionsHistory.slice(0, 8);
       } catch (e) {}
 
-      try { notifyVideoContextChange(summary.apiVideoId, 'play-options'); } catch (e) {}
 
       return summary;
     }
@@ -1141,9 +1235,13 @@
           return emptyShowcaseBannerResponse(url);
         }
 
+        const playback = isPlayOptionsUrl(url);
+        const pageUrl = playback ? location.href : '';
         const response = await nativeFetch.apply(this, arguments);
 
-        if (!isStripEnabled() || !isPlayOptionsUrl(url)) return response;
+        if (!playback || !response.ok) return response;
+        rememberPlaybackContext(url, pageUrl);
+        if (!isStripEnabled()) return response;
         markSeen();
 
         try {
@@ -1187,23 +1285,41 @@
     if (typeof NativeXHR === 'function' && NativeXHR.prototype && !NativeXHR.prototype.__rtstPlayOptionsPatched) {
       const nativeOpen = NativeXHR.prototype.open;
       const nativeSend = NativeXHR.prototype.send;
+      const playbackRequests = new WeakMap();
 
       NativeXHR.prototype.open = function rtstPlayOptionsOpen(method, url) {
-        try {
-          this.__rtstPlayOptionsUrl = getRequestUrl(url);
-          registerAdRequest(this.__rtstPlayOptionsUrl, 'xhr');
-        } catch (e) {
-          this.__rtstPlayOptionsUrl = '';
+        const previous = playbackRequests.get(this);
+        if (previous) {
+          if (previous.detach) previous.detach();
+          for (const restore of previous.restore) restore();
+          playbackRequests.delete(this);
         }
-        return nativeOpen.apply(this, arguments);
+        const requestUrl = getRequestUrl(url);
+        registerAdRequest(requestUrl, 'xhr');
+        const result = nativeOpen.apply(this, arguments);
+        if (isPlayOptionsUrl(requestUrl)) {
+          playbackRequests.set(this, { url: requestUrl, pageUrl: location.href, restore: [] });
+        }
+        return result;
       };
 
       NativeXHR.prototype.send = function rtstPlayOptionsSend() {
         const xhr = this;
-        let patchedOnce = false;
+        const request = playbackRequests.get(xhr);
+        if (!request || request.detach) return nativeSend.apply(xhr, arguments);
 
-        function tryPatchXhrResponse() {
-          if (patchedOnce || !isStripEnabled() || !isPlayOptionsUrl(xhr.__rtstPlayOptionsUrl || '')) return;
+        const detach = () => {
+          xhr.removeEventListener('readystatechange', onReady, true);
+          xhr.removeEventListener('loadend', detach, true);
+          request.detach = null;
+        };
+
+        function onReady() {
+          if (xhr.readyState !== 4) return;
+          detach();
+          if (xhr.status < 200 || xhr.status >= 300) return;
+          rememberPlaybackContext(request.url, request.pageUrl);
+          if (!isStripEnabled()) return;
           markSeen();
 
           try {
@@ -1218,40 +1334,39 @@
             }
 
             const patched = stripAdvertPayload(source);
-            summarizePlayOptions(xhr.__rtstPlayOptionsUrl || '', source, patched.payload, patched.changed);
+            summarizePlayOptions(request.url, source, patched.payload, patched.changed);
             if (!patched.changed) return;
 
-            const body = JSON.stringify(patched.payload);
-            patchedOnce = true;
-
-            try {
-              Object.defineProperty(xhr, 'responseText', {
-                configurable: true,
-                get: () => body
-              });
-            } catch (e) {}
-
-            try {
-              Object.defineProperty(xhr, 'response', {
-                configurable: true,
-                get: () => xhr.responseType === 'json' ? patched.payload : body
-              });
-            } catch (e) {}
-
-            markPatched();
+            const payload = xhr.responseType === 'json' ? patched.payload : JSON.stringify(patched.payload);
+            const keys = xhr.responseType === 'json' ? ['response'] : ['response', 'responseText'];
+            for (const key of keys) {
+              const previous = Object.getOwnPropertyDescriptor(xhr, key);
+              const get = () => payload;
+              try {
+                Object.defineProperty(xhr, key, { configurable: true, get });
+                request.restore.push(() => {
+                  const own = Object.getOwnPropertyDescriptor(xhr, key);
+                  if (!own || own.get !== get || !own.configurable) return;
+                  if (previous) Object.defineProperty(xhr, key, previous);
+                  else delete xhr[key];
+                });
+              } catch (e) {}
+            }
+            if (request.restore.length) markPatched();
           } catch (e) {
             markError();
           }
         }
 
+        request.detach = detach;
+        xhr.addEventListener('readystatechange', onReady, true);
+        xhr.addEventListener('loadend', detach, true);
         try {
-          xhr.addEventListener('readystatechange', () => {
-            if (xhr.readyState === 4) tryPatchXhrResponse();
-          }, true);
-          xhr.addEventListener('load', tryPatchXhrResponse, true);
-        } catch (e) {}
-
-        return nativeSend.apply(xhr, arguments);
+          return nativeSend.apply(xhr, arguments);
+        } catch (error) {
+          detach();
+          throw error;
+        }
       };
 
       NativeXHR.prototype.__rtstPlayOptionsPatched = true;
@@ -1261,6 +1376,19 @@
 
   function installVpnPopupSuppressor() {
     const PATCHER_KEY = '__rtstVpnPopupSuppressorV141';
+    if (typeof window[PATCHER_KEY] === 'function') {
+      window[PATCHER_KEY]();
+      return;
+    }
+    if (window[PATCHER_KEY] || !settings.enabled || settings.hideVpnPopup === false) return;
+
+    const originalEnv = new WeakMap();
+    let hookedEnv = false;
+    const overrides = {
+      VPN_DETECTION_ENABLED: 'false',
+      VPN_DETECTION_BLOCK_ON_ERROR: 'false',
+      RTST_VPN_DETECTION_DISABLED: true
+    };
 
     function isVpnPopupSuppressionEnabled() {
       try {
@@ -1270,27 +1398,42 @@
       }
     }
 
-    function disableVpnDetectionEnv(env) {
+    function syncVpnEnv(env, enabled) {
       if (!env || typeof env !== 'object') return env;
-      try { env.VPN_DETECTION_ENABLED = 'false'; } catch (e) {}
-      try { env.VPN_DETECTION_BLOCK_ON_ERROR = 'false'; } catch (e) {}
-      try { env.RTST_VPN_DETECTION_DISABLED = true; } catch (e) {}
+      const originals = originalEnv.get(env) || new Map();
+      for (const [key, value] of Object.entries(overrides)) {
+        try {
+          if (enabled) {
+            if (!originals.has(key) || env[key] !== value) {
+              originals.set(key, Object.getOwnPropertyDescriptor(env, key));
+            }
+            if (env[key] !== value) env[key] = value;
+          } else if (originals.has(key) && env[key] === value) {
+            const previous = originals.get(key);
+            if (previous) Object.defineProperty(env, key, previous);
+            else delete env[key];
+          }
+        } catch (e) {}
+      }
+      if (enabled) originalEnv.set(env, originals);
+      else originalEnv.delete(env);
       return env;
     }
 
     function patchEnv() {
       try {
         if (window.__env__ && typeof window.__env__ === 'object') {
-          disableVpnDetectionEnv(window.__env__);
+          syncVpnEnv(window.__env__, isVpnPopupSuppressionEnabled());
           return;
         }
       } catch (e) {}
 
       try {
+        if (hookedEnv || !isVpnPopupSuppressionEnabled()) return;
         const descriptor = Object.getOwnPropertyDescriptor(window, '__env__');
-        if (descriptor && descriptor.configurable === false) return;
+        if (descriptor && (descriptor.configurable === false || descriptor.get || descriptor.set || descriptor.writable === false)) return;
 
-        let envValue;
+        let envValue = window.__env__;
         Object.defineProperty(window, '__env__', {
           configurable: true,
           enumerable: true,
@@ -1298,9 +1441,11 @@
             return envValue;
           },
           set(value) {
-            envValue = disableVpnDetectionEnv(value);
+            if (value !== envValue) syncVpnEnv(envValue, false);
+            envValue = syncVpnEnv(value, isVpnPopupSuppressionEnabled());
           }
         });
+        hookedEnv = true;
       } catch (e) {}
     }
 
@@ -1337,8 +1482,6 @@
 
     function removeVpnPopup(root = document) {
       if (!isVpnPopupSuppressionEnabled()) return;
-      patchEnv();
-
       const scope = root && root.querySelectorAll ? root : document;
       const selector = [
         '[role="dialog"]',
@@ -1362,20 +1505,15 @@
           const target = el.closest && el.closest('[role="dialog"], [class*="modal" i], [class*="popup" i], [class*="overlay" i]') || el;
           if (!target || target === document.documentElement || target === document.body || isRtstUiElement(target)) return;
           try { target.dataset.rtstVpnPopupHidden = '1'; } catch (e) {}
-          try { target.remove(); } catch (e) { try { target.classList.add('rtst-player-ad-hidden'); } catch (e2) {} }
         });
       } catch (e) {}
     }
 
-    if (!isVpnPopupSuppressionEnabled()) return;
-
-    patchEnv();
-
-    if (window[PATCHER_KEY]) {
+    window[PATCHER_KEY] = () => {
+      patchEnv();
       removeVpnPopup(document);
-      return;
-    }
-    window[PATCHER_KEY] = true;
+    };
+    window[PATCHER_KEY]();
 
     const startObserver = () => {
       const root = document.body || document.documentElement;
@@ -1384,13 +1522,30 @@
         return;
       }
 
+      const vpnPopupSelector = [
+        '[role="dialog"]', '[class*="vpn" i]', '[id*="vpn" i]',
+        '[class*="proxy" i]', '[id*="proxy" i]',
+        '[class*="detect" i]', '[class*="modal" i]', '[class*="popup" i]'
+      ].join(',');
       const observer = new MutationObserver((mutations) => {
         if (!isVpnPopupSuppressionEnabled()) return;
+        const candidates = new Set();
         for (const mutation of mutations) {
-          for (const node of mutation.addedNodes || []) {
-            if (node && node.nodeType === 1) removeVpnPopup(node);
+          if (mutation.target && isRtstUiElement(mutation.target)) continue;
+          for (const node of mutation.addedNodes) {
+            if (!node || node.nodeType !== 1 || isRtstUiElement(node)) continue;
+            // Раньше каждый добавленный div запускал обход целого поддерева
+            // на VPN-модалки. Теперь обрабатываем лишь потенциальные попапы.
+            const ownMatch = node.matches && node.matches(vpnPopupSelector);
+            const descendantMatch = !ownMatch && node.querySelector && node.querySelector(vpnPopupSelector);
+            const dialog = node.closest && node.closest(vpnPopupSelector);
+            const message = !ownMatch && !descendantMatch && dialog &&
+              /(vpn|впн|прокси|proxy)/i.test(String(node.textContent || '').slice(0, 1200));
+            if (ownMatch || descendantMatch) candidates.add(node);
+            else if (message) candidates.add(dialog);
           }
         }
+        candidates.forEach((node) => removeVpnPopup(node));
       });
 
       observer.observe(root, { childList: true, subtree: true });
@@ -1411,55 +1566,20 @@
     if (window[PATCHER_KEY]) return;
     window[PATCHER_KEY] = true;
 
-    function isUnlockEnabled() {
-      try {
-        return Boolean(settings && settings.enabled && settings.unlockContextMenu !== false);
-      } catch (e) {
-        return true;
-      }
-    }
-
-    function unlockElement(el) {
-      if (!el || !el.removeAttribute) return;
-      try {
-        el.removeAttribute('oncontextmenu');
-        if (el.oncontextmenu) el.oncontextmenu = null;
-      } catch (e) {}
-    }
-
-    function unlockKnownTargets(root = document) {
-      if (!isUnlockEnabled()) return;
-      unlockElement(document.documentElement);
-      unlockElement(document.body);
-      const scope = root && root.querySelectorAll ? root : document;
-      try {
-        scope.querySelectorAll('video, [oncontextmenu], [class*="player" i], [data-testid*="player" i]').forEach(unlockElement);
-      } catch (e) {}
-    }
-
     function releaseContextMenu(event) {
-      if (!isUnlockEnabled()) return;
+      if (!settings.enabled || settings.unlockContextMenu === false) return;
       const target = event.target;
-      if (!target) return;
-      const isRutubePlayerArea = Boolean(
-        target.closest && target.closest('video, [class*="wdp-player"], [class*="video-player"], [class*="VideoPlayer"], [id*="player"], [data-testid*="player" i]')
-      );
-      if (!isRutubePlayerArea) return;
-
-      try { unlockKnownTargets(target.closest('[class*="player" i], [data-testid*="player" i]') || document); } catch (e) {}
+      if (!target || !target.closest || isRtstUiElement(target)) return;
+      if (!target.closest('video, [class*="wdp-player"], [class*="video-player"], [class*="VideoPlayer"], [id*="player"], [data-testid*="player" i]')) return;
+      // Останавливаем обработчики страницы. Системное действие браузера
+      // остаётся доступно, а обработчики RUTUBE возвращаются при выключении.
       event.stopImmediatePropagation();
     }
 
-    document.addEventListener('contextmenu', releaseContextMenu, true);
-    document.addEventListener('mousedown', (event) => {
+    window.addEventListener('contextmenu', releaseContextMenu, true);
+    window.addEventListener('mousedown', (event) => {
       if (event && event.button === 2) releaseContextMenu(event);
     }, true);
-
-    const run = () => unlockKnownTargets(document);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, { once: true });
-    else run();
-
-    setInterval(run, 3000);
   }
 
 
@@ -1476,6 +1596,8 @@
     let landscapeSessionId = 0;
     let clickedInLandscapeSession = false;
     let lastLandscapeState = false;
+    let touchedVideo = null;
+    let rotationTimer = null;
     let lastDebug = { at: null, reason: 'never', candidates: [], exactButton: null, clicked: null, requestTarget: null, fullscreen: false };
 
     function isAutoFullscreenEnabled() {
@@ -1799,13 +1921,12 @@
 
       const now = Date.now();
       if (now - lastAttemptAt < 1100) return;
+      const video = findFullscreenVideo();
+      if (!video || video !== touchedVideo) return;
       lastAttemptAt = now;
 
-      const video = findFullscreenVideo();
-      if (!video) return;
-
       const clicked = await tryRutubeFullscreenButton(video, reason);
-      if (clicked) return;
+      if (clicked || !isAutoFullscreenEnabled() || !isLandscapeViewport()) return;
 
       if (!canTryFullscreen()) {
         maybeToastAutoFullscreenBlocked();
@@ -1824,7 +1945,7 @@
     }
 
     function maybeExitFullscreen() {
-      if (!openedByRtst || isLandscapeViewport()) return;
+      if (!isAutoFullscreenEnabled() || !openedByRtst || isLandscapeViewport()) return;
       const fs = fullscreenElement();
       if (!fs) {
         openedByRtst = false;
@@ -1852,12 +1973,13 @@
         }
       }
 
-      if (landscape) {
-        setTimeout(() => { try { maybeEnterFullscreen(reason).catch(() => {}); } catch (e) {} }, 160);
-      } else {
-        clickedInLandscapeSession = false;
-        setTimeout(maybeExitFullscreen, 160);
-      }
+      if (rotationTimer) clearTimeout(rotationTimer);
+      if (!landscape) clickedInLandscapeSession = false;
+      rotationTimer = setTimeout(() => {
+        rotationTimer = null;
+        if (landscape) maybeEnterFullscreen(reason).catch(() => {});
+        else maybeExitFullscreen();
+      }, 160);
     }
 
     window.__rtstMaybeAutoFullscreenOnRotate = checkRotation;
@@ -1904,8 +2026,17 @@
       try { console.log('[Рутубочист] webkitfullscreenchange', window.__rtstFullscreenDebug && window.__rtstFullscreenDebug()); } catch (e) {}
     }, true);
 
-    document.addEventListener('pointerup', () => checkRotation('pointerup'), true);
-    document.addEventListener('touchend', () => checkRotation('touchend'), true);
+    function onPlayerTouch(event) {
+      if (!event.isTrusted || !isAutoFullscreenEnabled() || !isMobileAutoFullscreenContext()) return;
+      if (event.type === 'pointerup' && event.pointerType !== 'touch') return;
+      const video = findFullscreenVideo();
+      const player = video && findFullscreenPlayerRootForVideo(video);
+      if (!video || (event.target !== video && !(player && player.contains(event.target)))) return;
+      touchedVideo = video;
+      checkRotation(event.type);
+    }
+    document.addEventListener('pointerup', onPlayerTouch, true);
+    document.addEventListener('touchend', onPlayerTouch, true);
     document.addEventListener('play', () => checkRotation('play'), true);
 
     setTimeout(() => checkRotation('boot'), 1200);
@@ -1933,7 +2064,6 @@
       startY: 0,
       startVolume: 1,
       startRate: 1,
-      startTime: 0,
       video: null,
       target: null,
       moved: false,
@@ -1947,7 +2077,6 @@
     let lastGestureVideo = null;
     let lastGestureRate = 1;
     let clearGestureFlagTimer = null;
-    let clearTouchFlagTimer = null;
     let syntheticCancelUntil = 0;
 
     const rutubeGestureOverlaySelector = [
@@ -2137,7 +2266,7 @@
 
     function isInteractiveTarget(target, video) {
       if (!target || !target.closest) return false;
-      if (target.closest('#rtst-panel, .rtst-modal-backdrop, input, textarea, select')) return true;
+      if (target.closest('#rtst-panel, .rtst-modal-backdrop, button, input, textarea, select, [role="button"], [role="slider"]')) return true;
 
       const link = target.closest('a[href]');
       if (link && (!video || !link.closest(playerSelector()))) return true;
@@ -2150,63 +2279,27 @@
       if (!lastGestureVideo && !gesture.video) return false;
       const video = gesture.video || lastGestureVideo;
       const player = findPlayerRootForVideo(video);
-      return Boolean(
-        target === video ||
-        (player && (target === player || player.contains(target))) ||
-        target.closest(playerSelector())
-      );
-    }
-
-    function setVolumeTouchFlag(on) {
-      const root = document.documentElement;
-      if (!root) return;
-
-      if (clearTouchFlagTimer) clearTimeout(clearTouchFlagTimer);
-
-      if (on) {
-        root.dataset.rtstVolumeTouch = '1';
-        return;
-      }
-
-      clearTouchFlagTimer = setTimeout(() => {
-        if (!gesture.active && !isRutubeGestureLocked()) {
-          delete root.dataset.rtstVolumeTouch;
-        }
-      }, 180);
-    }
-
-    function setVolumeGestureFlag(on) {
-      const root = document.documentElement;
-      if (!root) return;
-
-      if (on) {
-        root.dataset.rtstVolumeGesture = '1';
-        if (clearGestureFlagTimer) clearTimeout(clearGestureFlagTimer);
-      } else {
-        if (clearGestureFlagTimer) clearTimeout(clearGestureFlagTimer);
-        clearGestureFlagTimer = setTimeout(() => {
-          if (Date.now() >= rutubeGestureLockUntil) {
-            delete root.dataset.rtstVolumeGesture;
-          }
-        }, 80);
-      }
+      return target === video || Boolean(player && player.contains(target));
     }
 
     function lockRutubeGestures(ms = 950) {
+      const root = document.documentElement;
+      if (!root) return;
+      const wasLocked = isRutubeGestureLocked();
       rutubeGestureLockUntil = Math.max(rutubeGestureLockUntil, Date.now() + ms);
-      setVolumeGestureFlag(true);
-      hideRutubeGestureOverlays(document);
-
+      if (!wasLocked) {
+        root.dataset.rtstVolumeGesture = '1';
+        hideRutubeGestureOverlays(findPlayerRootForVideo(lastGestureVideo) || document);
+      }
       if (clearGestureFlagTimer) clearTimeout(clearGestureFlagTimer);
       clearGestureFlagTimer = setTimeout(() => {
-        if (Date.now() >= rutubeGestureLockUntil) {
-          delete document.documentElement.dataset.rtstVolumeGesture;
-        }
-      }, ms + 80);
+        delete root.dataset.rtstVolumeGesture;
+        lastGestureVideo = null;
+      }, rutubeGestureLockUntil - Date.now());
     }
 
     function isRutubeGestureLocked() {
-      return Date.now() < rutubeGestureLockUntil;
+      return isSwipeVolumeEnabled() && Date.now() < rutubeGestureLockUntil;
     }
 
     function markSyntheticCancelEvent(event) {
@@ -2273,6 +2366,7 @@
 
     function stopGestureFromCancel(event) {
       if (isRtstSyntheticCancel(event)) return;
+      if (gesture.source !== (event.type === 'touchcancel' ? 'touch' : 'pointer')) return;
       stopGesture(event);
     }
 
@@ -2286,7 +2380,9 @@
     function hideRutubeGestureOverlays(root = document) {
       const scope = root && root.querySelectorAll ? root : document;
       try {
-        scope.querySelectorAll(rutubeGestureOverlaySelector).forEach((el) => {
+        const overlays = Array.from(scope.querySelectorAll(rutubeGestureOverlaySelector));
+        if (scope.matches && scope.matches(rutubeGestureOverlaySelector)) overlays.unshift(scope);
+        overlays.forEach((el) => {
           const txt = normalize(el.textContent || '');
           const cls = normalize(el.className || '');
           const looksLikeFastPlayback = (
@@ -2304,7 +2400,7 @@
           // Важно: не трогаем mobile-seek-handler / tap-rewind.
           // Это штатная мобильная перемотка двойным тапом ±10 секунд.
           if (looksLikeFastPlayback) {
-            el.classList.add('rtst-player-ad-hidden');
+            el.dataset.rtstVolumeGestureOverlay = '1';
           }
         });
       } catch (e) {}
@@ -2423,6 +2519,7 @@
 
     function startGesture(event, source = 'pointer') {
       if (!isSwipeVolumeEnabled() || !isTouchLike(event)) return;
+      if (gesture.active && (gesture.source === 'touch' || gesture.moved)) return;
 
       const point = eventPoint(event);
       const target = event.target;
@@ -2435,7 +2532,6 @@
       if (isInteractiveTarget(target, video)) return;
 
       applySavedVolumeToVideo(video);
-      hideRutubeGestureOverlays(document);
 
       gesture.active = true;
       gesture.pointerId = point.id;
@@ -2443,20 +2539,16 @@
       gesture.startY = point.y;
       gesture.startVolume = clampVolume(video.muted ? 0 : video.volume);
       gesture.startRate = Number(video.playbackRate) || 1;
-      gesture.startTime = Number(video.currentTime) || 0;
       gesture.video = video;
       gesture.target = target;
       gesture.moved = false;
       gesture.source = source;
       gesture.rutubeCancelSent = false;
 
-      try {
-        if (source === 'pointer' && event.target && event.target.setPointerCapture) event.target.setPointerCapture(event.pointerId);
-      } catch (e) {}
     }
 
     function moveGesture(event, source = 'pointer') {
-      if (!gesture.active || !gesture.video || gesture.source !== source) return;
+      if (!isSwipeVolumeEnabled() || !gesture.active || !gesture.video || gesture.source !== source) return;
 
       const point = eventPoint(event);
       if (source === 'pointer' && point.id !== gesture.pointerId) return;
@@ -2474,7 +2566,6 @@
         }
 
         gesture.moved = true;
-        setVolumeTouchFlag(true);
         dispatchSyntheticRutubeCancel(source, point);
       }
 
@@ -2492,12 +2583,11 @@
         fromGesture: true
       });
 
-      hideRutubeGestureOverlays(document);
       blockEvent(event);
     }
 
     function stopGesture(event) {
-      const shouldBlock = Boolean(gesture.moved && gesture.video);
+      const shouldBlock = Boolean(isSwipeVolumeEnabled() && gesture.moved && gesture.video);
 
       if (shouldBlock) {
         lastGestureVideo = gesture.video;
@@ -2520,25 +2610,27 @@
       gesture.moved = false;
       gesture.source = 'none';
       gesture.rutubeCancelSent = false;
-      setVolumeTouchFlag(false);
     }
 
     function blockRutubeAfterVolumeGesture(event) {
       if (!isRutubeGestureLocked()) return;
       if (!targetBelongsToActivePlayer(event.target)) return;
 
-      hideRutubeGestureOverlays(document);
       blockEvent(event);
     }
 
     document.addEventListener('pointerdown', (event) => startGesture(event, 'pointer'), true);
     document.addEventListener('pointermove', (event) => moveGesture(event, 'pointer'), { capture: true, passive: false });
-    document.addEventListener('pointerup', (event) => stopGesture(event), true);
+    document.addEventListener('pointerup', (event) => {
+      if (gesture.source === 'pointer' && event.pointerId === gesture.pointerId) stopGesture(event);
+    }, true);
     document.addEventListener('pointercancel', stopGestureFromCancel, true);
 
     document.addEventListener('touchstart', (event) => startGesture(event, 'touch'), { capture: true, passive: true });
     document.addEventListener('touchmove', (event) => moveGesture(event, 'touch'), { capture: true, passive: false });
-    document.addEventListener('touchend', (event) => stopGesture(event), { capture: true, passive: false });
+    document.addEventListener('touchend', (event) => {
+      if (gesture.source === 'touch') stopGesture(event);
+    }, { capture: true, passive: false });
     document.addEventListener('touchcancel', stopGestureFromCancel, { capture: true, passive: false });
 
     ['click', 'dblclick', 'contextmenu'].forEach((type) => {
@@ -2548,23 +2640,22 @@
     document.addEventListener('ratechange', (event) => {
       const video = event && event.target;
       if (!video || !(video instanceof HTMLMediaElement)) return;
-      if (!isRutubeGestureLocked() && video !== lastGestureVideo) return;
+      if (!isRutubeGestureLocked() || video !== lastGestureVideo) return;
 
       const desiredRate = Number(lastGestureRate) || 1;
       const currentRate = Number(video.playbackRate) || desiredRate;
 
       if (Math.abs(currentRate - desiredRate) > 0.01 && currentRate >= 1.5) {
         try { video.playbackRate = desiredRate; } catch (e) {}
-        hideRutubeGestureOverlays(document);
+        hideRutubeGestureOverlays(findPlayerRootForVideo(video) || document);
       }
     }, true);
 
     const overlayObserver = new MutationObserver((mutations) => {
-      const touchActive = document.documentElement && document.documentElement.dataset.rtstVolumeTouch === '1';
-      if (!isRutubeGestureLocked() && !touchActive) return;
+      if (!isRutubeGestureLocked()) return;
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) {
-          if (node instanceof HTMLElement) hideRutubeGestureOverlays(node);
+          if (node instanceof HTMLElement && targetBelongsToActivePlayer(node)) hideRutubeGestureOverlays(node);
         }
       }
     });
@@ -2573,29 +2664,68 @@
       overlayObserver.observe(document.documentElement, { childList: true, subtree: true });
     } catch (e) {}
 
-    document.addEventListener('play', (event) => {
+    const restoreMediaVolume = (event) => {
       const target = event && event.target;
       if (target && target.tagName && target.tagName.toLowerCase() === 'video') {
         applySavedVolumeToVideo(target);
       }
-    }, true);
+    };
+    document.addEventListener('loadedmetadata', restoreMediaVolume, true);
+    document.addEventListener('play', restoreMediaVolume, true);
 
     const run = () => applySavedVolumeToVideos(document);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, { once: true });
     else run();
 
-    setInterval(run, 2500);
   }
 
 
-  function allBlockedChannels() {
-    const community = settings.useCommunityFilter !== false ? communityCache.channels : [];
-    return unique([...settings.blockedChannels, ...community, ...settings.userChannels]);
+  // Подготовленные списки живут до изменения ссылок на массивы настроек,
+  // переключения облака или получения нового snapshot. Массивы в настройках
+  // всегда заменяются целиком: повторно нормализовать десятки стоп-слов для
+  // каждой карточки больше не требуется.
+  let blockedListsMemo = null;
+
+  function compileBlockedPatterns(values) {
+    return values.map((value) => {
+      const needle = normalize(value);
+      if (!needle) return null;
+      const shortWord = needle.length <= 4 && /^[a-zа-я0-9]+$/i.test(needle);
+      return { value, needle, boundary: shortWord
+        ? new RegExp(`(^|[^a-zа-я0-9])${escapeRegExp(needle)}([^a-zа-я0-9]|$)`, 'i') : null };
+    }).filter(Boolean);
   }
 
-  function allBlockedWords() {
-    const community = settings.useCommunityFilter !== false ? communityCache.words : [];
-    return unique([...settings.blockedWords, ...community, ...settings.userWords]);
+  function preparedBlockedLists() {
+    const cloud = settings.useCommunityFilter !== false;
+    const deps = [settings.blockedChannels, settings.blockedWords, settings.userChannels,
+      settings.userWords, cloud, communityCache.channels, communityCache.words, communityCache.channelIds];
+    if (blockedListsMemo && deps.every((value, i) => value === blockedListsMemo.deps[i])) {
+      return blockedListsMemo;
+    }
+    const channels = unique([...(settings.blockedChannels || []),
+      ...(cloud ? communityCache.channels : []), ...(settings.userChannels || [])]);
+    const words = unique([...(settings.blockedWords || []),
+      ...(cloud ? communityCache.words : []), ...(settings.userWords || [])]);
+    blockedListsMemo = {
+      deps, channels, words,
+      channelPatterns: compileBlockedPatterns(channels),
+      wordPatterns: compileBlockedPatterns(words),
+      channelIds: new Set(cloud ? communityCache.channelIds.map(String) : [])
+    };
+    return blockedListsMemo;
+  }
+
+  function allBlockedChannels() { return preparedBlockedLists().channels; }
+  function allBlockedWords() { return preparedBlockedLists().words; }
+
+  function containsPreparedBlocked(text, patterns) {
+    const value = normalize(text);
+    if (!value) return null;
+    for (const pattern of patterns) {
+      if (pattern.boundary ? pattern.boundary.test(value) : value.includes(pattern.needle)) return pattern.value;
+    }
+    return null;
   }
 
   function communityStringValue(value, keys = []) {
@@ -2654,10 +2784,10 @@
     communityCache.videoInterest = clean.videoInterest;
     communityCache.savedAt = Number(meta.savedAt) || Date.now();
     communityCache.source = String(meta.source || 'remote');
-    personalHomeRuntime.builtAt = 0;
-    personalHomeRuntime.html = '';
-    personalHomeRuntime.renderToken = '';
-    if (String(meta.source || '') !== 'local') markPersonalHomeRenderCacheDirty();
+    if (!meta.fromStorage && settings.useCommunityFilter === true) {
+      clearPersonalHomeRenderCache();
+      movieSmartRuntime.resolved.clear();
+    }
   }
 
   function loadCommunityCacheFromLocal() {
@@ -2666,7 +2796,7 @@
       if (!raw) return false;
       const data = JSON.parse(raw);
       if (!data || !data.snapshot) return false;
-      applyCommunitySnapshot(data.snapshot, { savedAt: data.savedAt, source: data.source || 'local' });
+      applyCommunitySnapshot(data.snapshot, { savedAt: data.savedAt, source: data.source || 'local', fromStorage: true });
       return true;
     } catch (e) {
       console.warn('[Рутубочист] Не удалось прочитать облачную базу:', e);
@@ -2717,7 +2847,7 @@
         if (!clean.version && !clean.channels.length && !clean.words.length && !Object.keys(clean.videoInterest).length) throw new Error('пустой snapshot');
         saveCommunityCache(json, new URL(base).hostname);
         syncPanel();
-        rescanNow();
+        if (settings.useCommunityFilter === true) rescanNow();
         if (!options.silent) toast(`Облачный рейтинг обновлён: ${Object.keys(communityCache.videoInterest || {}).length} оценок.`);
         return true;
       } catch (e) { lastError = e; }
@@ -2727,13 +2857,6 @@
     return false;
   }
 
-  function communityLastCheckAt() {
-    try { return Number(localStorage.getItem(COMMUNITY_CHECK_KEY)) || 0; } catch (e) { return 0; }
-  }
-
-  function saveCommunityLastCheckAt(value = Date.now()) {
-    try { localStorage.setItem(COMMUNITY_CHECK_KEY, String(Number(value) || Date.now())); } catch (e) {}
-  }
 
   function communityStatusText() {
     const enabled = settings.useCommunityFilter !== false;
@@ -2746,38 +2869,14 @@
   }
 
   function loadVideoInterestStore() {
-    try {
-      const raw = localStorage.getItem(VIDEO_INTEREST_KEY);
-      const data = raw ? JSON.parse(raw) : {};
-      return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-    } catch (e) { return {}; }
+    return readLocalObject(VIDEO_INTEREST_KEY);
   }
 
   function saveVideoInterestStore(store) {
-    try {
-      const entries = Object.entries(store || {}).sort((a, b) => (Date.parse(b[1] && b[1].updatedAt || '') || 0) - (Date.parse(a[1] && a[1].updatedAt || '') || 0)).slice(0, VIDEO_INTEREST_MAX);
-      localStorage.setItem(VIDEO_INTEREST_KEY, JSON.stringify(Object.fromEntries(entries)));
-    } catch (e) {}
+    const entries = Object.entries(store).sort((a, b) => (Date.parse(b[1] && b[1].updatedAt || '') || 0) - (Date.parse(a[1] && a[1].updatedAt || '') || 0)).slice(0, VIDEO_INTEREST_MAX);
+    writeLocalObject(VIDEO_INTEREST_KEY, Object.fromEntries(entries));
   }
 
-  function clearVideoInterest() {
-    const store = loadVideoInterestStore();
-    for (const [videoId, item] of Object.entries(store)) {
-      queueCommunitySignal({
-        type: 'video_interest', video_id: videoId, value: 0,
-        title: item && item.title ? String(item.title).slice(0, 240) : '',
-        channel_id: item && item.channelId ? String(item.channelId).slice(0, 120) : '',
-        channel_name: item && item.channel ? String(item.channel).slice(0, 120) : ''
-      });
-    }
-    try { localStorage.removeItem(VIDEO_INTEREST_KEY); } catch (e) {}
-    movieSmartRuntime.resolved.clear();
-    syncInterestControls(getCurrentVideoId());
-    document.querySelectorAll('[data-rtst-action="rate-card-video"]').forEach((btn) => { btn.dataset.active = '0'; btn.setAttribute('aria-pressed', 'false'); });
-    personalHomeRuntime.builtAt = 0;
-    markPersonalHomeRenderCacheDirty();
-    toast('Личные оценки интереса очищены.');
-  }
 
   function getVideoInterest(videoId) {
     const id = String(videoId || '').trim();
@@ -2812,7 +2911,7 @@
         return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
       }
     } catch (e) {}
-    return value;
+    return '';
   }
 
   function loadCommunitySignalQueue() {
@@ -2841,37 +2940,70 @@
     if (existing >= 0) queue.splice(existing, 1);
     queue.push(row);
     saveCommunitySignalQueue(queue);
-    setTimeout(() => flushCommunitySignalQueue(), 300);
+    scheduleCommunitySignalFlush();
   }
 
-  async function flushCommunitySignalQueue() {
+  let communitySignalTimer = null;
+  let communitySignalInFlight = null;
+
+  function scheduleCommunitySignalFlush(delay = 300) {
+    if (settings.contributeCommunitySignals !== true) return;
+    if (communitySignalTimer) clearTimeout(communitySignalTimer);
+    communitySignalTimer = setTimeout(() => {
+      communitySignalTimer = null;
+      void flushCommunitySignalQueue();
+    }, delay);
+  }
+
+  function canSendCommunitySignals() {
     if (settings.contributeCommunitySignals !== true) return false;
-    const queue = loadCommunitySignalQueue();
-    if (!queue.length) return true;
-    const row = queue[0];
     try {
+      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+      return !saved || saved.contributeCommunitySignals !== false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function flushCommunitySignalQueue() {
+    if (communitySignalInFlight) return communitySignalInFlight;
+    if (!canSendCommunitySignals() || !loadCommunitySignalQueue().length) return Promise.resolve(false);
+
+    const sendNext = async () => {
+      const row = loadCommunitySignalQueue()[0];
+      if (!row || !canSendCommunitySignals()) return false;
       const clientHash = await communityClientHash();
+      if (!clientHash || !canSendCommunitySignals()) return false;
+
+      const sent = JSON.stringify(row);
       await fetchCommunityJson(COMMUNITY_SIGNAL_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...row, client_hash: clientHash, client_version: UI_VERSION }),
         keepalive: true
       });
-      queue.shift();
-      saveCommunitySignalQueue(queue);
-      if (queue.length) setTimeout(() => flushCommunitySignalQueue(), 220);
+      // Пока шёл запрос, пользователь мог поставить другую оценку.
+      const queue = loadCommunitySignalQueue();
+      const index = queue.findIndex((entry) => entry && entry.key === row.key && JSON.stringify(entry) === sent);
+      if (index >= 0) {
+        queue.splice(index, 1);
+        saveCommunitySignalQueue(queue);
+      }
+      if (queue.length) scheduleCommunitySignalFlush(220);
       return true;
-    } catch (e) {
-      // Серверная часть может ещё не быть готова. Сигнал остаётся в очереди.
-      return false;
-    }
+    };
+    communitySignalInFlight = Promise.resolve().then(() => {
+      const locks = navigator.locks;
+      return locks && typeof locks.request === 'function' ? locks.request(COMMUNITY_QUEUE_KEY, sendNext) : sendNext();
+    }).catch(() => false).finally(() => { communitySignalInFlight = null; });
+    return communitySignalInFlight;
   }
 
   function setVideoInterest(videoId, signal, meta = {}) {
     const id = String(videoId || '').trim();
     const cleanSignal = Number(signal) > 0 ? 1 : Number(signal) < 0 ? -1 : 0;
     if (!id) return;
-    const store = loadVideoInterestStore();
+    const store = { ...loadVideoInterestStore() };
     if (!cleanSignal) delete store[id];
     else store[id] = {
       signal: cleanSignal,
@@ -2990,18 +3122,18 @@
       html[data-rtst-enabled="1"][data-rtst-strip-player-ads="1"] .wdp-popup-overlay-module__overlay[data-testid="overlay-popup"]:has([class*="background-view-popup-module__" i]),
       html[data-rtst-enabled="1"][data-rtst-strip-player-ads="1"] .wdp-popup-overlay-module__overlay[data-testid="overlay-popup"]:has(a[href*="/promo/turnoffad/" i]),
       html[data-rtst-enabled="1"][data-rtst-strip-player-ads="1"] [class*="background-view-popup-module__" i],
-      html[data-rtst-enabled="1"] [role="dialog"]:has(a[href*="promo.rutubelist.ru" i]),
-      html[data-rtst-enabled="1"] [aria-modal="true"]:has(a[href*="promo.rutubelist.ru" i]),
-      html[data-rtst-enabled="1"] [data-testid*="popup" i]:has(a[href*="promo.rutubelist.ru" i]),
-      html[data-rtst-enabled="1"] [class*="popup" i]:has(a[href*="promo.rutubelist.ru" i]),
-      html[data-rtst-enabled="1"] [class*="modal" i]:has(a[href*="promo.rutubelist.ru" i]),
-      html[data-rtst-enabled="1"] [class*="app-download-topbar-module__topbar"],
-      html[data-rtst-enabled="1"] [data-rtst-app-install-banner-hidden="1"],
-      html[data-rtst-enabled="1"] [role="dialog"]:has(a[href*="play.google.com" i]),
-      html[data-rtst-enabled="1"] [role="dialog"]:has(a[href*="rustore" i]),
-      html[data-rtst-enabled="1"] [role="dialog"]:has(a[href*="appgallery" i]),
-      html[data-rtst-enabled="1"] [data-rtst-app-install-hidden="1"],
-      .rtst-player-ad-hidden {
+      html[data-rtst-clean-chrome="1"] [role="dialog"]:has(a[href*="promo.rutubelist.ru" i]),
+      html[data-rtst-clean-chrome="1"] [aria-modal="true"]:has(a[href*="promo.rutubelist.ru" i]),
+      html[data-rtst-clean-chrome="1"] [data-testid*="popup" i]:has(a[href*="promo.rutubelist.ru" i]),
+      html[data-rtst-clean-chrome="1"] [class*="popup" i]:has(a[href*="promo.rutubelist.ru" i]),
+      html[data-rtst-clean-chrome="1"] [class*="modal" i]:has(a[href*="promo.rutubelist.ru" i]),
+      html[data-rtst-clean-chrome="1"] [class*="app-download-topbar-module__topbar"],
+      html[data-rtst-clean-chrome="1"] [role="dialog"]:has(a[href*="play.google.com" i]),
+      html[data-rtst-clean-chrome="1"] [role="dialog"]:has(a[href*="rustore" i]),
+      html[data-rtst-clean-chrome="1"] [role="dialog"]:has(a[href*="appgallery" i]),
+      html[data-rtst-clean-chrome="1"] [data-rtst-app-install-hidden="1"],
+      html[data-rtst-strip-player-ads="1"] .rtst-player-ad-hidden,
+      html[data-rtst-hide-vpn-popup="1"] [data-rtst-vpn-popup-hidden="1"] {
         display: none !important;
         visibility: hidden !important;
         opacity: 0 !important;
@@ -3037,7 +3169,18 @@
         min-width: 0 !important; min-height: 0 !important; margin: 0 !important;
         padding: 0 !important; border: 0 !important; overflow: hidden !important;
       }
-      .rtst-chrome-hidden, .rtst-view-hidden { display: none !important; }
+      html[data-rtst-clean-chrome="1"] .rtst-chrome-hidden,
+      html[data-rtst-clean-watch="1"] .rtst-view-hidden { display: none !important; }
+      html[data-rtst-clean-chrome="1"]:not([data-rtst-page="video"]) [data-rtst-sidebar-reordered="1"] {
+        display: flex !important;
+        flex-direction: column !important;
+      }
+      html[data-rtst-clean-chrome="1"]:not([data-rtst-page="video"]) [data-rtst-sidebar-order] {
+        order: var(--rtst-sidebar-order) !important;
+      }
+      html[data-rtst-hide-shorts="1"][data-rtst-page="search"] [data-rtst-search-shorts-tab="1"] {
+        display: none !important;
+      }
 
       /* На страницах видео RUTUBE оставляет отдельный ballast под шапку даже после
          скрытия самой шапки. Если Рутубочист уже спрятал mainHeader, убираем и его
@@ -3175,21 +3318,19 @@
       .rtst-block-btn:hover { background: transparent !important; color: #fff !important; }
       .rtst-block-btn:active { transform: scale(.92) !important; }
       .rtst-interest-controls { display: inline-flex !important; align-items: center !important; gap: 4px !important; margin-left: 5px !important; vertical-align: middle !important; }
-      .rtst-interest-btn {
+      .rtst-interest-btn, .rtst-ph-card-action {
         display: inline-flex !important; align-items: center !important; justify-content: center !important;
         width: 24px !important; height: 24px !important; min-width: 24px !important; min-height: 24px !important; padding: 0 !important;
         border: 0 !important; border-radius: 0 !important; background: transparent !important;
         color: rgba(255,255,255,.66) !important; cursor: pointer !important; font: 13px/1 Arial, sans-serif !important; box-shadow: none !important; outline: 0 !important;
       }
-      .rtst-interest-btn:hover { background: transparent !important; color: #fff !important; }
-      .rtst-interest-btn svg, .rtst-current-interest svg { width: 18px !important; height: 18px !important; display: block !important; flex: 0 0 auto !important; }
-      .rtst-current-interest .rtst-quick-btn { display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 6px !important; }
-      .rtst-interest-btn[data-signal="1"][data-active="1"] svg, .rtst-current-interest .rtst-quick-btn[data-signal="1"][data-active="1"] svg { fill: currentColor !important; }
+      .rtst-interest-btn:hover, .rtst-ph-card-action:hover { background: transparent !important; color: #fff !important; }
+      .rtst-interest-btn svg{ width: 18px !important; height: 18px !important; display: block !important; flex: 0 0 auto !important; }
+      
+      .rtst-interest-btn[data-signal="1"][data-active="1"] svg{ fill: currentColor !important; }
       .rtst-interest-btn[data-signal="1"][data-active="1"] { background: transparent !important; border: 0 !important; color: #d9ffe3 !important; }
       .rtst-interest-btn[data-signal="-1"][data-active="1"] { background: transparent !important; border: 0 !important; color: #ffc9c4 !important; }
-      .rtst-current-interest { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)) !important; gap: 6px !important; }
-      .rtst-panel .rtst-current-interest .rtst-quick-btn[data-active="1"] { border-color: rgba(189,242,200,.55) !important; background: rgba(189,242,200,.15) !important; }
-      .rtst-panel .rtst-current-interest .rtst-quick-btn[data-signal="-1"][data-active="1"] { border-color: rgba(255,176,168,.50) !important; background: rgba(255,176,168,.13) !important; }
+
       /* --- ПЕРСОНАЛЬНАЯ ГЛАВНАЯ --- */
       html[data-rtst-personal-home="1"] .rtst-native-home-hidden,
       html[data-rtst-personal-home="1"] main > :not(#rtst-personal-home),
@@ -3219,7 +3360,9 @@
       }
       #rtst-personal-home .rtst-ph-section { margin: 0 0 24px !important; }
       #rtst-personal-home .rtst-ph-section-head { display: flex !important; align-items: center !important; justify-content: space-between !important; margin: 0 0 12px !important; }
-      #rtst-personal-home .rtst-ph-section-title { font: 800 18px/1.2 Arial, sans-serif !important; }
+      #rtst-personal-home .rtst-ph-section-title {
+        display: flex !important; align-items: center !important; gap: 7px !important; font: 800 18px/1.2 Arial, sans-serif !important;
+      }
       #rtst-personal-home .rtst-ph-grid { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)) !important; gap: 16px 14px !important; width: 100% !important; align-items: start !important; }
       #rtst-personal-home .rtst-ph-card {
         position: relative !important; min-width: 0 !important; border-radius: 12px !important; overflow: hidden !important; background: rgba(255,255,255,.035) !important;
@@ -3240,8 +3383,9 @@
       #rtst-personal-home .rtst-ph-card-meta { display: flex !important; flex-wrap: wrap !important; gap: 4px 8px !important; margin-top: 7px !important; color: rgba(244,255,247,.57) !important; font: 10px/1.35 Arial, sans-serif !important; }
       #rtst-personal-home .rtst-ph-card-actions { display: flex !important; align-items: center !important; justify-content: flex-end !important; gap: 5px !important; padding: 3px 8px 8px !important; }
       #rtst-personal-home .rtst-interest-btn,
-      #rtst-personal-home .rtst-block-btn { position: relative !important; z-index: 2 !important; margin: 0 !important; }
-      #rtst-personal-home .rtst-ph-card-actions .rtst-block-btn { margin-right: auto !important; }
+      #rtst-personal-home .rtst-ph-card-action { position: relative !important; z-index: 2 !important; margin: 0 !important; }
+      #rtst-personal-home .rtst-ph-card-actions .rtst-ph-card-action { margin-right: auto !important; }
+      #rtst-personal-home .rtst-ph-card-action:focus-visible { outline: 2px solid currentColor !important; outline-offset: 1px !important; }
       #rtst-personal-home .rtst-ph-empty, #rtst-personal-home .rtst-ph-loading { padding: 18px 4px !important; color: rgba(244,255,247,.62) !important; font: 12px/1.4 Arial, sans-serif !important; }
       #rtst-personal-home .rtst-ph-loading.rtst-ph-brand {
         display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important;
@@ -3412,77 +3556,12 @@
       }
       
       /* --- ПАНЕЛЬ (ПК) --- */
-      .rtst-panel {
-        position: fixed !important; right: 14px !important; bottom: 14px !important; z-index: 2147483600 !important;
-        width: 320px !important; max-width: calc(100vw - 28px) !important; max-height: calc(100vh - 28px) !important;
-        overflow: auto !important; border: 1px solid rgba(186,242,198,.28) !important; border-radius: 8px !important;
-        background: rgba(18,18,18,.97) !important; color: #f4fff7 !important; box-shadow: 0 14px 42px rgba(0,0,0,.42) !important;
-        font: 12px/1.3 Arial, sans-serif !important; backdrop-filter: blur(10px) !important;
-      }
-      .rtst-panel * { box-sizing: border-box !important; }
-      .rtst-panel { transition: opacity .28s ease, transform .28s ease !important; }
-      .rtst-panel[data-collapsed="1"] { opacity: .42 !important; }
-      .rtst-panel[data-collapsed="1"].rtst-awake,
-      .rtst-panel[data-collapsed="1"]:hover,
-      .rtst-panel[data-collapsed="1"]:focus-within { opacity: .96 !important; }
-      .rtst-quick-actions { display: flex !important; flex-direction: column !important; gap: 7px !important; margin: 0 0 8px !important; }
-      .rtst-quick-actions[hidden], .rtst-quick-btn[hidden], .rtst-quick-nav[hidden] { display: none !important; }
-      .rtst-quick-nav { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px !important; }
-      .rtst-quick-nav[data-has-channel="0"] { grid-template-columns: 1fr !important; }
-      .rtst-panel .rtst-quick-btn {
-        min-height: 30px !important; padding: 6px 9px !important; border-radius: 8px !important;
-        border: 1px solid rgba(255,255,255,.14) !important; background: rgba(255,255,255,.10) !important;
-        color: #f4fff7 !important; box-shadow: none !important; text-decoration: none !important;
-        display: inline-flex !important; align-items: center !important; justify-content: center !important;
-        font: 700 11px/1.2 Arial, sans-serif !important; cursor: pointer !important; text-align: center !important;
-      }
-      .rtst-panel .rtst-quick-movie {
-        position: relative !important; overflow: hidden !important;
-        min-height: 42px !important; padding: 9px 14px !important; border-radius: 12px !important;
-        background: linear-gradient(120deg, #eefcf2 0%, #c9f5d4 34%, #d7f4ff 68%, #fff0cf 100%) !important;
-        background-size: 220% 220% !important; color: #102617 !important;
-        font: 800 13px/1.2 Arial, sans-serif !important; border-color: rgba(189,242,200,.54) !important;
-        box-shadow: 0 8px 18px rgba(44, 190, 91, .18), inset 0 1px 0 rgba(255,255,255,.72) !important;
-        animation: rtst-movie-shimmer 8s ease-in-out infinite !important;
-      }
-      .rtst-panel .rtst-quick-btn:hover { background: rgba(255,255,255,.18) !important; filter: none !important; }
-      .rtst-panel .rtst-quick-movie:hover {
-        background: linear-gradient(120deg, #f6fff8 0%, #bdf0ca 34%, #c8efff 68%, #ffe8b0 100%) !important;
-        background-size: 220% 220% !important; filter: none !important;
-        box-shadow: 0 10px 22px rgba(44, 190, 91, .24), inset 0 1px 0 rgba(255,255,255,.82) !important;
-      }
-      .rtst-panel[data-page="video"] .rtst-movie-cta { display: none !important; }
-      .rtst-panel[data-collapsed="1"] { width: auto !important; min-width: 0 !important; max-width: none !important; overflow: visible !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; backdrop-filter: none !important; }
-      .rtst-panel[data-collapsed="1"] .rtst-panel-body, .rtst-panel[data-collapsed="1"] .rtst-panel-main, .rtst-panel[data-collapsed="1"] .rtst-panel-caret { display: none !important; }
-      .rtst-panel[data-collapsed="1"] .rtst-panel-head { width: auto !important; min-width: 0 !important; height: 72px !important; padding: 4px !important; justify-content: center !important; gap: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; }
-      .rtst-panel[data-collapsed="1"][data-page="video"] .rtst-panel-head { width: auto !important; min-width: 0 !important; padding: 4px !important; }
-      .rtst-panel[data-collapsed="1"] .rtst-panel-compact { display: inline-flex !important; margin: 0 !important; }
-      .rtst-panel[data-collapsed="1"][data-page="video"] .rtst-panel-compact-count { display: none !important; }
-      .rtst-panel-main { min-width: 0 !important; }
-      .rtst-panel-compact { display: none !important; align-items: center !important; justify-content: center !important; gap: 5px !important; font: 800 15px/1 Arial, sans-serif !important; color: #f4fff7 !important; white-space: nowrap !important; text-shadow: 0 1px 3px rgba(0,0,0,.62) !important; }
-      .rtst-panel-compact-icon { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 64px !important; height: 64px !important; color: #f4fff7 !important; font-size: 54px !important; line-height: 1 !important; }
-      .rtst-panel-compact-icon img { display: block !important; width: 64px !important; height: 64px !important; object-fit: contain !important; filter: drop-shadow(0 3px 7px rgba(0,0,0,.62)) !important; }
-      .rtst-panel-compact-count { min-width: 1ch !important; color: #f4fff7 !important; font: 900 15px/1 Arial, sans-serif !important; text-shadow: 0 1px 4px rgba(0,0,0,.72) !important; }
-      .rtst-app-icon { display: inline-flex !important; align-items: center !important; justify-content: center !important; flex: 0 0 auto !important; width: 16px !important; height: 16px !important; font-size: 14px !important; line-height: 1 !important; }
-      .rtst-app-icon img { display: block !important; width: 100% !important; height: 100% !important; object-fit: contain !important; }
-      .rtst-app-icon-title { width: 16px !important; height: 16px !important; margin-right: 0 !important; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)) !important; }
-      .rtst-app-icon-footer { width: 18px !important; height: 18px !important; }
-      .rtst-panel-head { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 8px !important; padding: 8px 12px !important; cursor: pointer !important; border-bottom: 1px solid rgba(255,255,255,.12) !important; background: rgba(255,255,255,.035) !important; }
-      .rtst-panel-title { font-weight: 800 !important; font-size: 14px !important; letter-spacing: .2px !important; }
-      .rtst-panel-subtitle { margin-top: 1px !important; opacity: .72 !important; font-size: 11px !important; }
-      .rtst-panel-counter { margin-top: 3px !important; opacity: .78 !important; font-size: 11px !important; }
-      .rtst-panel-caret { width: 24px !important; height: 24px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; border-radius: 6px !important; background: rgba(255,255,255,.08) !important; border: 1px solid rgba(255,255,255,.11) !important; }
-      .rtst-panel .rtst-head-gear,
-      .rtst-panel .rtst-head-bug { width: 24px !important; height: 24px !important; min-width: 24px !important; min-height: 24px !important; padding: 0 !important; border-radius: 6px !important; background: rgba(255,255,255,.08) !important; border: 1px solid rgba(255,255,255,.11) !important; color: #f4fff7 !important; box-shadow: none !important; font: 700 13px/1 Arial, sans-serif !important; }
-      .rtst-panel .rtst-head-bug { opacity: .62 !important; font-size: 12px !important; }
-      .rtst-panel .rtst-head-gear:hover,
-      .rtst-panel .rtst-head-bug:hover { background: rgba(255,255,255,.16) !important; filter: none !important; opacity: 1 !important; }
-      .rtst-panel[data-collapsed="1"] .rtst-head-gear,
-      .rtst-panel[data-collapsed="1"] .rtst-head-bug { display: none !important; }
-      
+
+      .rtst-app-icon { display: block !important; flex: 0 0 auto !important; width: 20px !important; height: 20px !important; pointer-events: none !important; }
+
       .rtst-head-home { display: none !important; }
 
-      .rtst-panel-body { padding: 8px 12px 12px !important; }
+      
       .rtst-row { display: flex !important; gap: 6px !important; align-items: center !important; flex-wrap: wrap !important; margin: 4px 0 !important; }
       .rtst-modal .rtst-row { width: 100% !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; overflow: visible !important; }
       .rtst-modal .rtst-row > label {
@@ -3494,8 +3573,7 @@
         display: block !important; position: static !important; width: 16px !important; height: 16px !important; min-width: 16px !important; max-width: 16px !important;
         margin: 0 !important; padding: 0 !important; transform: none !important; accent-color: #bdf2c8 !important; justify-self: start !important;
       }
-      .rtst-panel label { display: flex !important; gap: 6px !important; align-items: center !important; cursor: pointer !important; font-size: 11px !important;}
-      .rtst-panel input[type="text"],
+      
       .rtst-modal input[type="text"] {
         display: block !important;
         width: 100% !important;
@@ -3510,63 +3588,46 @@
         outline: none !important;
         font: 11px/1.3 Arial, sans-serif !important;
       }
-      .rtst-panel textarea { width: 100% !important; min-height: 80px !important; padding: 6px 8px !important; border-radius: 7px !important; border: 1px solid rgba(186,242,198,.22) !important; background: rgba(255,255,255,.08) !important; color: #f4fff7 !important; outline: none !important; resize: vertical !important; font: 11px/1.3 Consolas, monospace !important; }
-      .rtst-panel button { min-height: 26px !important; padding: 4px 10px !important; border: 0 !important; border-radius: 999px !important; background: linear-gradient(135deg, #e9ffed, #bdf2c8) !important; color: #122216 !important; cursor: pointer !important; font: 700 11px/1.2 Arial, sans-serif !important; box-shadow: 0 2px 6px rgba(0,0,0,.18) !important; }
-      .rtst-panel button:hover { filter: brightness(.9) !important; }
+
       #rtst-import-file { display: none !important; }
-      .rtst-panel .rtst-danger { background: linear-gradient(135deg, #ffe4e1, #ffb9b1) !important; color: #3b0d08 !important; }
+      /* Нагрузка на ЦП: компактные обычные radio без оформления кнопками.
+         Два пункта всегда в одной строке и доступны целиком по нажатию на подпись. */
+      .rtst-modal .rtst-performance-choices {
+        display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        width: 100% !important; min-width: 0 !important; gap: 8px !important;
+        margin: 0 0 3px !important;
+      }
+      .rtst-modal .rtst-performance-choice {
+        display: flex !important; align-items: center !important; justify-content: center !important;
+        gap: 7px !important; min-width: 0 !important; min-height: 28px !important;
+        padding: 2px 4px !important; margin: 0 !important; box-sizing: border-box !important;
+        border: 0 !important; border-radius: 0 !important; background: transparent !important;
+        box-shadow: none !important; color: var(--rtst-ui-text, #f4fff7) !important;
+        font: 600 12px/1.3 Arial, sans-serif !important; cursor: pointer !important;
+      }
+      .rtst-modal .rtst-performance-choice input[type="radio"] {
+        appearance: auto !important; -webkit-appearance: radio !important;
+        position: static !important; display: inline-block !important;
+        flex: 0 0 16px !important; width: 16px !important; height: 16px !important;
+        padding: 0 !important; margin: 0 !important; accent-color: #bdf2c8 !important;
+      }
+      .rtst-modal #rtst-performance-mode-status {
+        min-height: 0 !important; line-height: 1.4 !important;
+        margin: 0 !important; box-sizing: border-box !important; overflow-wrap: anywhere !important;
+      }
+      
       .rtst-small { opacity: .72 !important; font-size: 11px !important; }
       .rtst-section { margin: 6px 0 !important; padding: 8px 10px !important; border: 1px solid rgba(255,255,255,.10) !important; border-radius: 7px !important; background: rgba(255,255,255,.045) !important; }
       .rtst-section-title { margin: 0 0 6px !important; font: 700 11px/1.2 Arial, sans-serif !important; color: rgba(244,255,247,.86) !important; letter-spacing: .2px !important; }
       .rtst-radio-group { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4px !important; }
       .rtst-radio { min-height: 26px !important; padding: 4px 6px !important; border: 1px solid rgba(255,255,255,.14) !important; border-radius: 6px !important; background: rgba(255,255,255,.055) !important; font-size: 11px !important;}
-      .rtst-panel input[type="radio"], .rtst-panel input[type="checkbox"] { accent-color: #bdf2c8 !important; margin: 0 !important; }
+      
       .rtst-actions { display: flex !important; gap: 4px !important; flex-wrap: wrap !important; margin-top: 6px !important; }
       @keyframes rtst-movie-shimmer {
         0%, 100% { background-position: 0% 50%; }
         50% { background-position: 100% 50%; }
       }
-      .rtst-panel .rtst-movie-cta { margin: 8px 0 14px !important; padding: 0 !important; }
-      .rtst-panel .rtst-movie-cta-btn {
-        position: relative !important; overflow: hidden !important;
-        width: 100% !important; min-height: 46px !important; padding: 11px 16px !important; border-radius: 12px !important;
-        background: linear-gradient(120deg, #eefcf2 0%, #c9f5d4 34%, #d7f4ff 68%, #fff0cf 100%) !important;
-        background-size: 220% 220% !important; color: #102617 !important;
-        font: 850 14px/1.2 Arial, sans-serif !important; letter-spacing: .15px !important;
-        border: 1px solid rgba(189,242,200,.54) !important;
-        box-shadow: 0 9px 20px rgba(44, 190, 91, .19), inset 0 1px 0 rgba(255,255,255,.74) !important;
-        animation: rtst-movie-shimmer 8s ease-in-out infinite !important;
-      }
-      .rtst-panel .rtst-movie-cta-btn:hover {
-        filter: none !important;
-        background: linear-gradient(120deg, #f6fff8 0%, #bdf0ca 34%, #c8efff 68%, #ffe8b0 100%) !important;
-        background-size: 220% 220% !important;
-        box-shadow: 0 11px 24px rgba(44, 190, 91, .25), inset 0 1px 0 rgba(255,255,255,.84) !important;
-      }
-      .rtst-panel .rtst-movie-cta-caption { margin-top: 5px !important; color: rgba(244,255,247,.66) !important; font: 11px/1.3 Arial, sans-serif !important; text-align: center !important; }
-      .rtst-panel-footer { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 8px !important; margin-top: 10px !important; padding-top: 8px !important; border-top: 1px solid rgba(255,255,255,.10) !important; }
-      .rtst-panel-footer .rtst-small { flex: 1 1 auto !important; }
-      .rtst-version { display: inline-block !important; margin-top: 2px !important; color: rgba(244,255,247,.62) !important; font-size: 10px !important; }
-      .rtst-panel .rtst-github-link {
-        flex: 0 0 auto !important; width: 28px !important; height: 28px !important;
-        min-width: 28px !important; min-height: 28px !important; padding: 0 !important;
-        border: 0 !important; border-radius: 0 !important; background: transparent !important;
-        box-shadow: none !important; color: #f4fff7 !important; font: 16px/1 Arial, sans-serif !important;
-        display: flex !important; align-items: center !important; justify-content: center !important;
-      }
-      .rtst-panel .rtst-github-link:hover { filter: none !important; background: transparent !important; opacity: .82 !important; }
-      .rtst-panel .rtst-github-link .rtst-app-icon { pointer-events: none !important; }
-      .rtst-network-status {
-        flex: 0 0 auto !important; display: inline-flex !important; align-items: center !important; justify-content: center !important;
-        min-height: 24px !important; white-space: nowrap !important; color: rgba(244,255,247,.78) !important;
-        font: 700 11px/1 Arial, sans-serif !important; cursor: default !important; user-select: none !important;
-      }
-      .rtst-network-status[data-state="ok"] { color: #dfffe6 !important; }
-      .rtst-network-status[data-state="bad"] { color: #ffd9d9 !important; }
-      .rtst-network-status[data-state="checking"] { color: #ffe8aa !important; }
-      .rtst-network-status[data-state="unknown"] { color: rgba(244,255,247,.54) !important; }
-      .rtst-panel .rtst-mini-btn { min-height: 24px !important; padding: 4px 8px !important; border-radius: 6px !important; background: rgba(255,255,255,.10) !important; color: #f4fff7 !important; border: 1px solid rgba(255,255,255,.14) !important; box-shadow: none !important; font-weight: 600 !important; font-size: 11px !important; }
-      .rtst-panel .rtst-mini-btn:hover { background: rgba(255,255,255,.18) !important; }
+
       .rtst-count { opacity: .62 !important; font-weight: 400 !important; }
       
       /* --- МОДАЛЬНЫЕ ОКНА (ПК) --- */
@@ -3581,6 +3642,13 @@
       .rtst-modal .rtst-title-icon-btn { background: rgba(255,255,255,.08) !important; color: #f4fff7 !important; }
       .rtst-modal .rtst-title-icon-btn:hover,
       .rtst-modal .rtst-mini-icon-btn:hover { filter: none !important; background: rgba(255,255,255,.17) !important; }
+      .rtst-status-header {
+        display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 8px !important; margin-bottom: 4px !important;
+      }
+      .rtst-status-header .rtst-section-title { margin: 0 !important; }
+      .rtst-status-links { flex: 0 0 auto !important; display: inline-flex !important; align-items: center !important; gap: 5px !important; }
+      .rtst-status-links a { box-sizing: border-box !important; border: 1px solid var(--rtst-ui-border) !important; text-decoration: none !important; }
+      .rtst-status-links a:focus-visible { outline: 2px solid var(--rtst-ui-text) !important; outline-offset: 1px !important; }
       .rtst-actions .rtst-mini-icon-btn { flex: 0 0 auto !important; }
       .rtst-actions.rtst-backup-actions .rtst-icon-actions {
         display: inline-flex !important;
@@ -3748,12 +3816,7 @@
         position: fixed !important;
         top: 14px !important;
       }
-      html[data-rtst-volume-touch="1"] [class*="x2" i],
-      html[data-rtst-volume-touch="1"] [class*="double-speed" i],
-      html[data-rtst-volume-touch="1"] [class*="playback-rate" i],
-      html[data-rtst-volume-gesture="1"] [class*="x2" i],
-      html[data-rtst-volume-gesture="1"] [class*="double-speed" i],
-      html[data-rtst-volume-gesture="1"] [class*="playback-rate" i] {
+      html[data-rtst-swipe-video-volume="1"][data-rtst-volume-gesture="1"] [data-rtst-volume-gesture-overlay="1"] {
         display: none !important;
         visibility: hidden !important;
         opacity: 0 !important;
@@ -3761,45 +3824,11 @@
       }
 /* --- MOBILE OVERRIDES --- */
       @media (max-width: 680px) {
-        /* Свернутая кнопка: Наверху по центру (чтобы не мешать просмотру) */
-        .rtst-panel[data-collapsed="1"] {
-          top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
-          bottom: auto !important;
-          left: 50% !important;
-          right: auto !important;
-          transform: translateX(-50%) !important;
-        }
-        .rtst-panel[data-collapsed="1"] .rtst-panel-head { height: 48px !important; padding: 4px !important; }
-        .rtst-panel[data-collapsed="1"] .rtst-panel-compact-icon { width: 40px !important; height: 40px !important; font-size: 34px !important; }
-        .rtst-panel[data-collapsed="1"] .rtst-panel-compact-icon img { width: 40px !important; height: 40px !important; }
-
-        /* Развернутая панель: Выезжает снизу (Bottom Sheet) для удобства пальца */
-        .rtst-panel:not([data-collapsed="1"]) {
-          top: auto !important;
-          bottom: 0 !important;
-          left: 0 !important;
-          right: 0 !important;
-          transform: none !important;
-          width: 100vw !important; max-width: 100vw !important;
-          border-radius: 16px 16px 0 0 !important;
-          border-left: 0 !important; border-right: 0 !important; border-bottom: 0 !important;
-          max-height: 85vh !important; font-size: 14px !important;
-        }
-
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-head { padding: 14px 16px !important; }
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-title { font-size: 16px !important; }
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-subtitle { font-size: 13px !important; }
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-body { padding: 12px 16px 24px !important; }
-        
-        .rtst-panel[data-page="video"] .rtst-quick-nav { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-        .rtst-panel[data-page="video"] .rtst-quick-btn { min-height: 38px !important; font-size: 13px !important; padding: 8px 12px !important; }
-        .rtst-panel[data-page="video"] .rtst-quick-movie { min-height: 46px !important; font-size: 15px !important; }
-        
         /* Увеличенные мишени для пальцев */
-        .rtst-panel button, .rtst-modal button { min-height: 44px !important; font-size: 14px !important; padding: 10px 16px !important; }
-        .rtst-panel input[type="text"], .rtst-modal input[type="text"] { min-height: 44px !important; font-size: 16px !important; padding: 8px 12px !important; }
-        .rtst-panel textarea, .rtst-modal textarea { font-size: 14px !important; padding: 12px !important; }
-        .rtst-radio, .rtst-panel label, .rtst-row { min-height: 44px !important; font-size: 14px !important; margin: 4px 0 !important; }
+        .rtst-modal button { min-height: 44px !important; font-size: 14px !important; padding: 10px 16px !important; }
+        .rtst-modal input[type="text"] { min-height: 44px !important; font-size: 16px !important; padding: 8px 12px !important; }
+        .rtst-modal textarea { font-size: 14px !important; padding: 12px !important; }
+        .rtst-radio, .rtst-row { min-height: 44px !important; font-size: 14px !important; margin: 4px 0 !important; }
         .rtst-radio-group { grid-template-columns: 1fr !important; gap: 8px !important; }
         .rtst-section { padding: 12px !important; margin: 12px 0 !important; }
         .rtst-section-title { font-size: 13px !important; margin-bottom: 8px !important; }
@@ -3859,66 +3888,29 @@
       /* Мобильная альбомная ориентация часто шире 680px, поэтому базовый mobile-блок выше не срабатывает.
          Сенсорный смартфон остаётся смартфоном даже тогда, когда RUTUBE делает вид, что это ноутбук. */
       @media (hover: none) and (pointer: coarse), (max-height: 520px) and (orientation: landscape) {
-        .rtst-panel[data-collapsed="1"] {
-          top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
-          bottom: auto !important;
-          left: 50% !important;
-          right: auto !important;
-          transform: translateX(-50%) !important;
-        }
-        .rtst-panel[data-collapsed="1"] .rtst-panel-head { height: 48px !important; padding: 4px !important; }
-        .rtst-panel[data-collapsed="1"] .rtst-panel-compact-icon { width: 40px !important; height: 40px !important; font-size: 34px !important; }
-        .rtst-panel[data-collapsed="1"] .rtst-panel-compact-icon img { width: 40px !important; height: 40px !important; }
+
       }
 
       @media (hover: none) and (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
-        .rtst-panel:not([data-collapsed="1"]) {
-          top: auto !important;
-          bottom: 0 !important;
-          left: 0 !important;
-          right: 0 !important;
-          transform: none !important;
-          width: 100vw !important;
-          max-width: 100vw !important;
-          max-height: calc(100vh - env(safe-area-inset-top, 0px)) !important;
-          border-radius: 16px 16px 0 0 !important;
-          border-left: 0 !important;
-          border-right: 0 !important;
-          border-bottom: 0 !important;
-          font-size: 14px !important;
-        }
 
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-head { padding: 12px 16px !important; }
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-title { font-size: 16px !important; }
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-subtitle { font-size: 13px !important; }
-        .rtst-panel:not([data-collapsed="1"]) .rtst-panel-body {
-          padding: 10px 16px calc(env(safe-area-inset-bottom, 0px) + 18px) !important;
-          max-height: calc(100vh - 74px - env(safe-area-inset-top, 0px)) !important;
-          overflow-y: auto !important;
-        }
-
-        .rtst-panel button,
         .rtst-modal button {
           min-height: 44px !important;
           font-size: 14px !important;
           padding: 10px 16px !important;
         }
 
-        .rtst-panel input[type="text"],
         .rtst-modal input[type="text"] {
           min-height: 44px !important;
           font-size: 16px !important;
           padding: 8px 12px !important;
         }
 
-        .rtst-panel textarea,
         .rtst-modal textarea {
           font-size: 14px !important;
           padding: 12px !important;
         }
 
         .rtst-radio,
-        .rtst-panel label,
         .rtst-row {
           min-height: 44px !important;
           font-size: 14px !important;
@@ -4038,7 +4030,6 @@
         --rtst-ui-favorite: #735400;
       }
 
-      .rtst-panel,
       .rtst-modal,
       #rtst-personal-home,
       .rtst-toast {
@@ -4067,9 +4058,9 @@
 
       /* Иконки на карточках RUTUBE */
       .rtst-block-btn,
-      .rtst-interest-btn { color: var(--rtst-ui-icon) !important; }
+      .rtst-interest-btn, .rtst-ph-card-action { color: var(--rtst-ui-icon) !important; }
       .rtst-block-btn:hover,
-      .rtst-interest-btn:hover { color: var(--rtst-ui-text) !important; }
+      .rtst-interest-btn:hover, .rtst-ph-card-action:hover { color: var(--rtst-ui-text) !important; }
       .rtst-interest-btn[data-signal="1"][data-active="1"] { color: var(--rtst-ui-good) !important; }
       .rtst-interest-btn[data-signal="-1"][data-active="1"] { color: var(--rtst-ui-bad) !important; }
 
@@ -4092,41 +4083,10 @@
       .rtst-series-list-row:hover { background: var(--rtst-ui-hover) !important; }
       .rtst-series-list-source { color: var(--rtst-ui-muted-2) !important; }
 
-      /* Панель и секции. Старый launcher сейчас не показывается, но эти стили
-         остаются для совместимости с резервными/диагностическими элементами. */
-      .rtst-panel {
-        background: var(--rtst-ui-panel) !important;
-        color: var(--rtst-ui-text) !important;
-        border-color: var(--rtst-ui-border) !important;
-        box-shadow: var(--rtst-ui-shadow) !important;
-      }
-      .rtst-panel-head,
       .rtst-section,
       .rtst-radio { background: var(--rtst-ui-surface) !important; border-color: var(--rtst-ui-border-soft) !important; }
-      .rtst-panel-head { border-bottom-color: var(--rtst-ui-border-soft) !important; }
+      
       .rtst-section-title { color: var(--rtst-ui-text) !important; }
-      .rtst-panel .rtst-quick-btn,
-      .rtst-panel .rtst-mini-btn,
-      .rtst-panel-caret,
-      .rtst-panel .rtst-head-gear,
-      .rtst-panel .rtst-head-bug {
-        background: var(--rtst-ui-surface-2) !important;
-        border-color: var(--rtst-ui-border) !important;
-        color: var(--rtst-ui-text) !important;
-      }
-      .rtst-panel .rtst-quick-btn:hover,
-      .rtst-panel .rtst-mini-btn:hover,
-      .rtst-panel .rtst-head-gear:hover,
-      .rtst-panel .rtst-head-bug:hover { background: var(--rtst-ui-hover) !important; }
-      .rtst-panel .rtst-movie-cta-caption,
-      .rtst-version,
-      .rtst-network-status,
-      .rtst-network-status[data-state="unknown"] { color: var(--rtst-ui-muted) !important; }
-      .rtst-network-status[data-state="ok"] { color: var(--rtst-ui-good) !important; }
-      .rtst-network-status[data-state="bad"] { color: var(--rtst-ui-bad) !important; }
-      .rtst-network-status[data-state="checking"] { color: var(--rtst-ui-warn) !important; }
-      .rtst-panel-footer { border-top-color: var(--rtst-ui-border-soft) !important; }
-      .rtst-panel .rtst-github-link { color: var(--rtst-ui-text) !important; }
 
       /* Модальные окна */
       .rtst-modal-backdrop { background: var(--rtst-ui-backdrop) !important; }
@@ -4150,9 +4110,7 @@
       .rtst-movie-results-note { color: var(--rtst-ui-muted) !important; }
       .rtst-modal .rtst-movie-source-btn:hover { color: var(--rtst-ui-text) !important; }
       .rtst-modal textarea,
-      .rtst-modal input[type="text"],
-      .rtst-panel textarea,
-      .rtst-panel input[type="text"] {
+      .rtst-modal input[type="text"]{
         background: var(--rtst-ui-input) !important;
         color: var(--rtst-ui-text) !important;
         border-color: var(--rtst-ui-border) !important;
@@ -4272,33 +4230,6 @@
     else document.addEventListener('DOMContentLoaded', inject, { once: true });
   }
 
-  function refreshLegacyControls() {
-    document.querySelectorAll('.rtst-block-btn[data-rtst-action="block-card-channel"]').forEach((btn) => {
-      if (isWatchPage()) { btn.remove(); return; }
-      btn.innerHTML = pooIconSvg();
-      const channel = btn.dataset.rtstChannel || 'канал';
-      btn.title = `Скрыть канал: ${channel}`;
-      btn.setAttribute('aria-label', `Скрыть канал: ${channel}`);
-    });
-
-    const current = document.getElementById('rtst-current-channel-btn');
-    if (current) current.remove();
-  }
-
-  function createPanel() {
-    // С 1.5.6 постоянные действия Рутубочиста живут в верхнем тулбаре RUTUBE.
-    // Старый плавающий launcher больше не нужен ни на desktop, ни на mobile.
-    const oldPanel = document.getElementById('rtst-panel');
-    if (oldPanel) oldPanel.remove();
-  }
-
-  function updatePanelRouteState() {
-    const page = currentRutubePageType();
-    if (document.body) document.body.dataset.page = page === 'video' ? 'video' : page;
-    const panel = document.getElementById('rtst-panel');
-    if (panel) panel.dataset.page = page;
-    syncRootFlags(page);
-  }
 
   function currentRutubePageType() {
     if (isEmbeddedRutubePlayer()) return 'embed';
@@ -4338,7 +4269,7 @@
     const old = document.getElementById(styleId);
     const chromeOn = Boolean(cleanChromeOn != null ? cleanChromeOn : (settings.cleanRutubeChrome || settings.hideSideMenuPolitics));
     
-    if (isEmbeddedRutubePlayer() || !settings.enabled || (!chromeOn && !settings.hideShorts && !settings.cleanWatchPage && !settings.hideVideoInfo && !settings.hideComments && settings.hideVpnPopup === false)) {
+    if (isEmbeddedRutubePlayer() || !settings.enabled || (!chromeOn && !settings.hideShorts && !settings.cleanWatchPage && !settings.hideVideoInfo && settings.hideVpnPopup === false)) {
       if (old) old.remove();
       return;
     }
@@ -4535,27 +4466,12 @@
 
     if (settings.cleanWatchPage) {
       parts.push(`
-        body[data-page="video"] .video-page-layout-module__right,
-        body[data-page="video"] .wdp-see-also-module__wrapper,
-        body[data-page="video"] section[aria-label="Рекомендации" i] {
+        html[data-rtst-page="video"] .video-page-layout-module__right,
+        html[data-rtst-page="video"] .wdp-see-also-module__wrapper,
+        html[data-rtst-page="video"] section[aria-label="Рекомендации" i] {
           display: none !important;
         }
-        body[data-page="video"] [class*="safe-mode-video-banner-module__banner"] {
-          display: none !important;
-        }
-      `);
-    }
-
-    if (settings.hideComments) {
-      parts.push(`
-        a[href="/my/comments/"],
-        a[href^="/my/comments/"],
-        a.menu-item-module__menu-item[href="/my/comments/"],
-        a.wdp-mobile-menu-module__mobile-menu-item[href="/my/comments/"],
-        button[role="tab"][id^="tab-comments-"],
-        button[role="tab"][aria-controls^="tabpanel-comments-"],
-        [role="tab"][id^="tab-comments-"],
-        [role="tab"][aria-controls^="tabpanel-comments-"] {
+        html[data-rtst-page="video"] [class*="safe-mode-video-banner-module__banner"] {
           display: none !important;
         }
       `);
@@ -4563,8 +4479,8 @@
 
     if (settings.hideVideoInfo) {
       parts.push(`
-        body[data-page="video"] .video-pageinfo-container-module__pageInfoContainer,
-        body[data-page="video"] [class*="video-pageinfo-container-module__pageInfoContainer"] {
+        html[data-rtst-page="video"] .video-pageinfo-container-module__pageInfoContainer,
+        html[data-rtst-page="video"] [class*="video-pageinfo-container-module__pageInfoContainer"] {
           display: none !important;
         }
       `);
@@ -4573,53 +4489,12 @@
     const css = parts.join('\n');
     const style = old || document.createElement('style');
     style.id = styleId;
-    style.textContent = css;
+    if (style.textContent !== css) style.textContent = css;
     if (!old) (document.head || document.documentElement).appendChild(style);
   }
 
 
-  function syncRutubePopupCloseProxy() {
-    // Большую нижнюю кнопку «Закрыть» больше не создаём.
-    // Оставляем только уборку хвостов от старых версий, если такая кнопка уже успела появиться.
-    document.querySelectorAll('.rtst-popup-close-proxy').forEach((el) => el.remove());
-  }
-
-  function wakePanel(durationMs = 4800) {
-    const panel = document.getElementById('rtst-panel');
-    if (!panel) return;
-    panel.classList.add('rtst-awake');
-    if (panelSleepTimer) clearTimeout(panelSleepTimer);
-    panelSleepTimer = setTimeout(() => {
-      const current = document.getElementById('rtst-panel');
-      if (current && current.dataset.collapsed === '1') current.classList.remove('rtst-awake');
-    }, Math.max(1200, Number(durationMs) || 4800));
-  }
-
-  function syncQuickActions() {
-    const quick = document.getElementById('rtst-quick-actions');
-    if (!quick) return;
-    const visible = isVideoPage();
-    quick.hidden = !visible;
-    const channelLink = document.getElementById('rtst-quick-channel');
-    const quickNav = document.getElementById('rtst-quick-nav');
-    if (!channelLink) return;
-    const channelUrl = visible ? detectCurrentVideoChannelUrl() : '';
-    if (channelUrl) {
-      channelLink.href = channelUrl;
-      channelLink.hidden = false;
-      channelLink.title = 'Перейти на канал автора';
-      if (quickNav) quickNav.dataset.hasChannel = '1';
-    } else {
-      channelLink.hidden = true;
-      if (quickNav) quickNav.dataset.hasChannel = '0';
-    }
-    const interestWrap = document.getElementById('rtst-current-interest');
-    if (interestWrap) interestWrap.hidden = !visible;
-    if (visible) syncInterestControls(getCurrentVideoId());
-  }
-
   function syncPanel() {
-    updatePanelRouteState();
     const showHidden = document.getElementById('rtst-show-hidden');
     if (showHidden) showHidden.checked = Boolean(settings.showHidden);
     const hideMenu = document.getElementById('rtst-hide-menu');
@@ -4667,15 +4542,10 @@
     const wordCount = document.getElementById('rtst-word-count');
     if (wordCount) wordCount.textContent = `(${settings.userWords.length})`;
     updateMovieCacheStatusText();
-    const versionEl = document.getElementById('rtst-version');
-    if (versionEl) versionEl.textContent = `Версия ${UI_VERSION}`;
-    syncGithubBadge();
     syncSettingsIndicators();
-    syncPanelIcon();
-    syncQuickActions();
+    syncPerformanceModeStatus();
     syncRootFlags();
     
-    updateCounter();
   }
 
   function hasEridMarker(value) {
@@ -4736,7 +4606,6 @@
       target.classList.add('rtst-chrome-hidden');
       target.dataset.rtstChromeHidden = '1';
       target.dataset.rtstReason = 'скрыто, реклама ERID';
-      hiddenCount += 1;
       return true;
     } catch (e) {
       return false;
@@ -4789,19 +4658,61 @@
   }
 
   function bindEvents() {
+    window.addEventListener('storage', (event) => {
+      if (event.storageArea !== localStorage) return;
+      if (event.key === STORE_KEY && event.newValue) {
+        try {
+          const enabled = JSON.parse(event.newValue).contributeCommunitySignals;
+          if (typeof enabled !== 'boolean' || enabled === settings.contributeCommunitySignals) return;
+          settings.contributeCommunitySignals = enabled;
+          const checkbox = document.getElementById('rtst-community-contribute');
+          if (checkbox) checkbox.checked = enabled;
+          scheduleCommunitySignalFlush(0);
+        } catch (e) {}
+        return;
+      }
+      if (event.newValue !== '1' || !event.key || !event.key.startsWith(PERSONAL_HOME_CONTINUE_HIDDEN_PREFIX)) return;
+      applyPersonalHomeContinueHides(document.getElementById('rtst-personal-home'));
+      markPersonalHomeRenderCacheDirty();
+    });
+
     document.addEventListener('change', (event) => {
       const target = event.target;
       if (!target) return;
+      if (target.name === 'rtst-performance-mode' && target.type === 'radio') {
+        settings.performanceMode = target.value === 'economy' ? 'economy' : 'auto';
+        saveSettings();
+        syncPerformanceModeStatus();
+        // После изменения режима гарантируем один свежий проход и сбрасываем
+        // отложенную порционную обработку старого режима.
+        rescanNow();
+        return;
+      }
       if (target.id === 'rtst-show-hidden') { settings.showHidden = target.checked; saveSettings(); applyHiddenVisibility(); }
       if (target.id === 'rtst-hide-menu') { settings.hideSideMenuPolitics = target.checked; settings.cleanRutubeChrome = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-hide-shorts') { settings.hideShorts = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-dim-search-trash') { settings.dimSearchTrash = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
-      if (target.id === 'rtst-mark-watched') { settings.markWatchedVideos = target.checked; saveSettings(); syncRootFlags(); personalHomeRuntime.builtAt = 0; markPersonalHomeRenderCacheDirty(); rescanNow(); }
-      if (target.id === 'rtst-personal-home-toggle') { settings.personalHome = target.checked; saveSettings(); personalHomeRuntime.builtAt = 0; if (!target.checked) removePersonalHome(); syncRootFlags(); rescanNow(); }
-      if (target.id === 'rtst-hide-watched-personal-home') { settings.hideWatchedPersonalHome = target.checked; personalHomeRuntime.builtAt = 0; personalHomeRuntime.html = ''; personalHomeRuntime.renderToken = ''; clearPersonalHomeRenderCache(); saveSettings(); if (settings.personalHome !== false && (isHomePage() || isHomeFeedPage())) void syncPersonalHome(true); }
-      if (target.id === 'rtst-series-navigator') { settings.seriesNavigator = target.checked; saveSettings(); if (!target.checked) removeSeriesNavigator(); rescanNow(); }
-      if (target.id === 'rtst-community-filter') { settings.useCommunityFilter = target.checked; personalHomeRuntime.builtAt = 0; personalHomeRuntime.html = ''; personalHomeRuntime.renderToken = ''; clearPersonalHomeRenderCache(); saveSettings(); if (target.checked) { loadCommunityCacheFromLocal(); if (!communityCache.savedAt) { saveCommunityLastCheckAt(); refreshCommunitySnapshot({ silent: true, force: true }).catch(() => {}); } } syncPanel(); rescanNow(); }
-      if (target.id === 'rtst-community-contribute') { settings.contributeCommunitySignals = target.checked; saveSettings(); if (target.checked) setTimeout(() => flushCommunitySignalQueue(), 0); syncPanel(); }
+      if (target.id === 'rtst-mark-watched') { settings.markWatchedVideos = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
+      if (target.id === 'rtst-personal-home-toggle') { settings.personalHome = target.checked; saveSettings(); if (!target.checked) removePersonalHome(); syncRootFlags(); rescanNow(); }
+      if (target.id === 'rtst-hide-watched-personal-home') {
+        settings.hideWatchedPersonalHome = target.checked;
+        clearPersonalHomeRenderCache();
+        saveSettings();
+        if (settings.personalHome !== false && (isHomePage() || isHomeFeedPage())) void syncPersonalHome(true);
+      }
+      if (target.id === 'rtst-series-navigator') { settings.seriesNavigator = target.checked; saveSettings(); syncSeriesNavigator(); }
+      if (target.id === 'rtst-community-filter') {
+        settings.useCommunityFilter = target.checked;
+        clearPersonalHomeRenderCache();
+        movieSmartRuntime.resolved.clear();
+        saveSettings();
+        if (target.checked && !communityCache.savedAt && !loadCommunityCacheFromLocal()) {
+          refreshCommunitySnapshot({ silent: true }).catch(() => {});
+        }
+        syncPanel();
+        rescanNow();
+      }
+      if (target.id === 'rtst-community-contribute') { settings.contributeCommunitySignals = target.checked; saveSettings(); scheduleCommunitySignalFlush(0); syncPanel(); }
       if (target.id === 'rtst-clean-watch') { settings.cleanWatchPage = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-disable-autoplay') { settings.disableAutoplay = target.checked; saveSettings(); scanAutoplayVideos(); }
       if (target.id === 'rtst-hide-comments') { settings.hideComments = target.checked; saveSettings(); rescanNow(); }
@@ -4849,13 +4760,6 @@
       openSeriesModal();
     }, true);
 
-    document.addEventListener('pointerdown', (event) => {
-      if (event.target && event.target.closest && event.target.closest('#rtst-panel')) wakePanel(7000);
-    }, true);
-
-    document.addEventListener('focusin', (event) => {
-      if (event.target && event.target.closest && event.target.closest('#rtst-panel')) wakePanel(7000);
-    }, true);
 
     document.addEventListener('click', (event) => {
       const findBtn = event.target && event.target.closest && event.target.closest('.rtst-personal-find-btn');
@@ -4901,7 +4805,6 @@
         closeModal(); return;
       }
 
-      if (event.target && event.target.closest && event.target.closest('#rtst-panel')) wakePanel(8000);
 
       const nativeReactionButton = event.target && event.target.closest && event.target.closest('button[class*="wdp-video-like-dislike-reactions-module__button-like"], button[class*="wdp-video-like-dislike-reactions-module__button-dislike"], .rtst-native-reaction-button');
       if (nativeReactionButton && event.isTrusted) {
@@ -4914,37 +4817,12 @@
       if (!actionEl) return;
       const action = actionEl.dataset.rtstAction;
 
-      if (action === 'toggle-panel') {
-        const panel = document.getElementById('rtst-panel');
-        if (panel) {
-          panel.dataset.collapsed = panel.dataset.collapsed === '1' ? '0' : '1';
-          wakePanel(panel.dataset.collapsed === '1' ? 5200 : 12000);
-        }
-        return;
-      }
       if (action === 'block-card-channel') {
         event.preventDefault(); event.stopPropagation();
         const channel = actionEl.dataset.rtstChannel || '';
         if (channel) blockChannel(channel, { channelId: actionEl.dataset.rtstChannelId || '' });
         const card = actionEl.closest('[data-rtst-card="1"]');
         if (card) hideElement(card, `канал: ${channel}`);
-        return;
-      }
-      if (action === 'block-current-channel') {
-        event.preventDefault(); event.stopPropagation();
-        const channel = detectCurrentPageChannel();
-        if (channel) blockChannel(channel);
-        else toast('Канал не определён.');
-        return;
-      }
-      if (action === 'rate-current-video') {
-        event.preventDefault(); event.stopPropagation();
-        const videoId = getCurrentVideoId();
-        if (!videoId) { toast('Видео не определено.'); return; }
-        const current = getVideoInterest(videoId);
-        const requested = Number(actionEl.dataset.signal) > 0 ? 1 : -1;
-        const signal = current && Number(current.signal) === requested ? 0 : requested;
-        setVideoInterest(videoId, signal, { title: getCurrentVideoTitle(), channel: detectCurrentPageChannel(), channelId: extractChannelIdFromUrl(detectCurrentVideoChannelUrl()) });
         return;
       }
       if (action === 'rate-card-video') {
@@ -4956,14 +4834,26 @@
         setVideoInterest(videoId, signal, { title: actionEl.dataset.rtstTitle || '', channel: actionEl.dataset.rtstChannel || '', channelId: actionEl.dataset.rtstChannelId || '' });
         return;
       }
+      if (action === 'personal-home-hide-continue') {
+        event.preventDefault();
+        event.stopPropagation();
+        const card = actionEl.closest('.rtst-ph-card');
+        const root = card && card.closest('#rtst-personal-home');
+        if (root && card.closest('[data-rtst-home-section="continue"]')) hidePersonalHomeContinueCard(root, card.dataset.rtstVideoId);
+        return;
+      }
+      if (action === 'personal-home-search-title') {
+        event.preventDefault();
+        event.stopPropagation();
+        void openPersonalHomeSmartSearch(actionEl.dataset.rtstTitle);
+        return;
+      }
       if (action === 'open-movie-modal') { event.preventDefault(); event.stopPropagation(); openMovieModal(); return; }
       if (action === 'open-series-modal') { event.preventDefault(); event.stopPropagation(); openSeriesModal(); return; }
       if (action === 'open-settings-modal') { openSettingsModal(); return; }
-      if (action === 'open-project') { event.preventDefault(); event.stopPropagation(); openProjectPage(); return; }
       if (action === 'movie-newer') { switchMovieBatch(-1); return; }
       if (action === 'movie-older') { switchMovieBatch(1); return; }
       if (action === 'movie-refresh') { refreshMovieNavigator(actionEl); return; }
-      if (action === 'personal-home-refresh') { event.preventDefault(); event.stopPropagation(); personalHomeRuntime.builtAt = 0; markPersonalHomeRenderCacheDirty(); if (settings.personalHome !== false && (isHomePage() || isHomeFeedPage())) void syncPersonalHome(true); else toast('Кэш персональной главной сброшен.'); return; }
       if (action === 'movie-random') { openRandomMovieSearch(); return; }
       if (action === 'movie-smart-search') { event.preventDefault(); event.stopPropagation(); void openSmartRutubeMovie(actionEl); return; }
       if (action === 'close-movie-results') { event.preventDefault(); event.stopPropagation(); const backdrop = actionEl.closest('.rtst-movie-results-backdrop'); if (backdrop) backdrop.remove(); return; }
@@ -4996,8 +4886,6 @@
       }
       if (action === 'reset-view-history') { clearViewHistory(); return; }
       if (action === 'export-settings') { exportSettings(); return; }
-      if (action === 'copy-player-diagnostics') { copyPlayerDiagnostics(); return; }
-      if (action === 'check-github-now') { void checkGithubAvailability(); return; }
       if (action === 'import-settings') { const input = document.getElementById('rtst-import-file'); if (input) input.click(); }
     }, true);
   }
@@ -5009,27 +4897,24 @@
     modal.innerHTML = `
       <div class="rtst-modal" role="dialog" aria-modal="true">
         <div class="rtst-modal-head">
-          <div class="rtst-modal-title-row">
-            ${appIconHtml('rtst-app-icon-title')}
-            <div class="rtst-modal-title">Рутубочист</div>
-          </div>
+          ${modalTitleHtml('Рутубочист')}
           <button type="button" data-rtst-action="close-modal" title="Закрыть">×</button>
         </div>
         <div class="rtst-modal-body">
           <div class="rtst-section">
             <div class="rtst-section-title">Лента и меню</div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-show-hidden"> показывать скрытые карточки полупрозрачными</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-show-hidden"> показывать отфильтрованные карточки RUTUBE полупрозрачными</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-menu"> очищать боковое меню, шапку и промо-блоки</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-shorts"> скрывать Shorts</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-dim-search-trash"> помечать нежелательные результаты в поиске</label></div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-mark-watched"> помечать просмотренные видео</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-mark-watched"> запоминать ход просмотра и отмечать просмотренное</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-personal-home-toggle"> персональная главная по интересам</label></div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-watched-personal-home"> скрывать просмотренное на персональной главной</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-watched-personal-home"> скрывать просмотренное из рекомендаций, кроме роликов с отметкой «Интересно»</label></div>
           </div>
 
           <div class="rtst-section">
             <div class="rtst-section-title">Страница просмотра</div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-clean-watch"> скрывать рекомендации справа и под видео</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-clean-watch"> скрывать рекомендации и промо-блоки вокруг видео</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-video-info"> скрывать название, описание и информацию о видео</label></div>
 			<div class="rtst-row"><label><input type="checkbox" id="rtst-hide-comments"> скрывать комментарии</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-disable-autoplay"> отключать автовоспроизведение</label></div>
@@ -5042,13 +4927,22 @@
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-vpn-popup"> скрывать VPN/прокси-плашку</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-unlock-context-menu"> включить системное меню по правой кнопке</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-swipe-video-volume"> управлять громкостью свайпом по нижней трети плеера</label></div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-auto-fullscreen-rotate"> полный экран при повороте после касания плеера</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-auto-fullscreen-rotate"> пробовать полный экран при повороте после касания плеера</label></div>
+          </div>
+
+          <div class="rtst-section">
+            <div class="rtst-section-title">Нагрузка на ЦП</div>
+            <div class="rtst-performance-choices" role="radiogroup" aria-label="Нагрузка на ЦП">
+              <label class="rtst-performance-choice"><input type="radio" name="rtst-performance-mode" value="auto"> Авто</label>
+              <label class="rtst-performance-choice"><input type="radio" name="rtst-performance-mode" value="economy"> Лайт</label>
+            </div>
+            <div class="rtst-small" id="rtst-performance-mode-status" aria-live="polite"></div>
           </div>
 
           <div class="rtst-section">
             <div class="rtst-section-title">Облачный рейтинг видео</div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-community-filter"> Включить и учитывать оценки других пользователей</label></div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-community-contribute"> Отправлять мои оценки контента в облако</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-community-filter"> Использовать общий фильтр и оценки других пользователей</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-community-contribute"> Отправлять мои оценки и блокировки в облако</label></div>
             <div class="rtst-small">в облако Рутубочиста обезличено передаются только оценки «интересно / неинтересно» и явные блокировки каналов или фраз.</div>
           </div>
 
@@ -5086,21 +4980,23 @@
           </div>
 
           <div class="rtst-section">
-            <div class="rtst-section-title">Состояние и связь</div>
-            <div class="rtst-small">Версия ${UI_VERSION}</div>
-            <div class="rtst-small" id="rtst-status-github">${escapeHtml(githubAvailabilityText())}</div>
-            <div class="rtst-small" id="rtst-status-community">${escapeHtml(communityStatusText())}</div>
-            <div class="rtst-actions">
-              <button type="button" class="rtst-mini-btn" data-rtst-action="check-github-now">Проверить GitHub</button>
+            <div class="rtst-status-header">
+              <div class="rtst-section-title">Версия ${UI_VERSION}</div>
+              <div class="rtst-status-links">
+                <a class="rtst-mini-icon-btn" href="${PROJECT_URL}" target="_blank" rel="noopener noreferrer" title="Проект на GitHub" aria-label="Проект на GitHub">${rtstTablerIconSvg('brand-github')}</a>
+                <a class="rtst-mini-icon-btn" href="${PIKABU_PROJECT_URL}" target="_blank" rel="noopener noreferrer" title="История постов на Пикабу" aria-label="История постов на Пикабу">${rtstTablerIconSvg('message')}</a>
+              </div>
             </div>
+            <div class="rtst-small" id="rtst-status-github" role="status" aria-live="polite">${escapeHtml(githubAvailabilityText())}</div>
+            <div class="rtst-small" id="rtst-status-community">${escapeHtml(communityStatusText())}</div>
           </div>
         </div>
       </div>`;
     document.documentElement.appendChild(modal);
     protectRtstUiFromCleanup(modal);
-    syncPanelIcon();
     syncPanel();
     modalOpenedAt = Date.now();
+    void checkGithubAvailability();
   }
 
   function openMovieModal(index) {
@@ -5122,8 +5018,8 @@
         </div>
       </div>`;
     document.documentElement.appendChild(modal);
-    syncPanelIcon();
     bindRtstThumbnailFallbacks(modal);
+    if (!isExternalSearchAvailable()) void checkGithubAvailability();
     renderMovieBatch(movieCache.currentIndex);
     modalOpenedAt = Date.now();
   }
@@ -5132,23 +5028,22 @@
     const fixed = document.getElementById('rtst-movie-fixed');
     const body = document.getElementById('rtst-movie-body');
     if (!body) return;
+    const seq = ++movieBatchRenderSeq;
     if (fixed) fixed.innerHTML = '<div class="rtst-movie-loading">Загружаю подборку...</div>';
     body.innerHTML = '<div class="rtst-movie-loading">Загрузка списка фильмов...</div>';
     try {
       const result = await loadMovieBatch(index);
-      const stillFixed = document.getElementById('rtst-movie-fixed');
-      const stillBody = document.getElementById('rtst-movie-body');
-      if (!stillBody) return;
+      if (!body.isConnected || seq !== movieBatchRenderSeq) return;
       const html = renderMovieBatchHtml(result.batch, result.entry, result.indexData, result.index);
-      if (stillFixed) stillFixed.innerHTML = html.toolbar;
-      stillBody.innerHTML = html.list;
-      stillBody.scrollTop = 0;
+      movieCache.currentIndex = result.index;
+      movieCache.currentBatch = result.batch;
+      if (fixed) fixed.innerHTML = html.toolbar;
+      body.innerHTML = html.list;
+      body.scrollTop = 0;
     } catch (e) {
-      const stillFixed = document.getElementById('rtst-movie-fixed');
-      const stillBody = document.getElementById('rtst-movie-body');
-      if (stillFixed) stillFixed.innerHTML = '<div class="rtst-modal-title">База фильмов</div><div class="rtst-modal-note">База временно недоступна.</div>';
-      if (!stillBody) return;
-      stillBody.innerHTML = `
+      if (!body.isConnected || seq !== movieBatchRenderSeq) return;
+      if (fixed) fixed.innerHTML = '<div class="rtst-modal-title">База фильмов</div><div class="rtst-modal-note">База временно недоступна.</div>';
+      body.innerHTML = `
         <div class="rtst-movie-error">
           Не удалось загрузить базу фильмов.<br>
           Проверь сохранённую копию или обнови базу в настройках.<br>
@@ -5513,9 +5408,6 @@
     return out.slice(0, 8);
   }
 
-  function movieCandidateThumbnail(item) {
-    return movieCandidateThumbnailCandidates(item)[0] || '';
-  }
 
   function rtstThumbnailImgHtml(candidate, className = '', placeholderClass = '') {
     const candidates = unique([
@@ -5526,6 +5418,23 @@
     const primary = candidates[0];
     const fallbacks = encodeURIComponent(JSON.stringify(candidates.slice(1)));
     return `<img${className ? ` class="${escapeAttribute(className)}"` : ''} src="${escapeAttribute(primary)}" data-rtst-thumb-fallbacks="${escapeAttribute(fallbacks)}" data-rtst-thumb-placeholder-class="${escapeAttribute(placeholderClass)}" loading="lazy" alt="">`;
+  }
+
+  let thumbnailFallbackWorkTimer = null;
+  function scheduleThumbnailFallbackBinding() {
+    if (effectivePerformanceMode() !== 'economy') {
+      if (thumbnailFallbackWorkTimer !== null) {
+        clearTimeout(thumbnailFallbackWorkTimer);
+        thumbnailFallbackWorkTimer = null;
+      }
+      bindRtstThumbnailFallbacks(document);
+      return;
+    }
+    if (thumbnailFallbackWorkTimer !== null) return;
+    thumbnailFallbackWorkTimer = setTimeout(() => {
+      thumbnailFallbackWorkTimer = null;
+      bindRtstThumbnailFallbacks(document);
+    }, 450);
   }
 
   function bindRtstThumbnailFallbacks(scope = document) {
@@ -5554,6 +5463,7 @@
   }
 
 
+  // Tabler Icons, copyright (c) 2020-2026 Paweł Kuna, MIT (см. LICENSE).
   // Tabler SVG берём из самого userscript: ни CDN, ни внешних шрифтов,
   // ни разрешений в белых списках для интерфейсных кнопок не требуется.
   function rtstTablerIconSvg(name, extraClass = 'rtst-inline-icon') {
@@ -5563,7 +5473,14 @@
       'download': '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>',
       'upload': '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 9l5 -5l5 5"/><path d="M12 4l0 12"/>',
       'trash-x': '<path d="M4 7h16"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/><path d="M10 12l4 4m0 -4l-4 4"/>',
-      'history-off': '<path d="M3.05 11a8.975 8.975 0 0 1 2.54 -5.403m2.314 -1.697a9 9 0 0 1 12.113 12.112m-1.695 2.312a9 9 0 0 1 -14.772 -3.324m-.5 5v-5h5"/><path d="M3 3l18 18"/>'
+      'history-off': '<path d="M3.05 11a8.975 8.975 0 0 1 2.54 -5.403m2.314 -1.697a9 9 0 0 1 12.113 12.112m-1.695 2.312a9 9 0 0 1 -14.772 -3.324m-.5 5v-5h5"/><path d="M3 3l18 18"/>',
+      'brand-github': '<path d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5"/>',
+      'message': '<path d="M8 9h8"/><path d="M8 13h6"/><path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"/>',
+      'eye-pause': '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M13.022 17.945a9.308 9.308 0 0 1 -1.022 .055c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.195 .325 -.394 .636 -.596 .935"/><path d="M17 17v5"/><path d="M21 17v5"/>',
+      'eye-off': '<path d="M10.585 10.587a2 2 0 0 0 2.829 2.828"/><path d="M16.681 16.673a8.717 8.717 0 0 1 -4.681 1.327c-3.6 0 -6.6 -2 -9 -6c1.272 -2.12 2.712 -3.678 4.32 -4.674m2.86 -1.146a9.055 9.055 0 0 1 1.82 -.18c3.6 0 6.6 2 9 6c-.666 1.11 -1.379 2.067 -2.138 2.87"/><path d="M3 3l18 18"/>',
+      'eye-bolt': '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M13.1 17.936a9.28 9.28 0 0 1 -1.1 .064c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/><path d="M19 16l-2 3h4l-2 3"/>',
+      'input-search': '<path d="M20 11v-2a2 2 0 0 0 -2 -2h-12a2 2 0 0 0 -2 2v5a2 2 0 0 0 2 2h5"/><path d="M15 18a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/><path d="M20.2 20.2l1.8 1.8"/>',
+      'device-tv-off': '<path d="M11 7h8a2 2 0 0 1 2 2v8m-1.178 2.824c-.25 .113 -.529 .176 -.822 .176h-14a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2h2"/><path d="M16 3l-4 4l-4 -4"/><path d="M3 3l18 18"/>'
     };
     if (!Object.prototype.hasOwnProperty.call(shapes, name)) return '';
     const cls = escapeAttribute(String(extraClass || 'rtst-inline-icon'));
@@ -5592,10 +5509,6 @@
 
   function settings2IconSvg() {
     return '<svg class="rtst-header-tool-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M19.875 6.27a2.225 2.225 0 0 1 1.125 1.948v7.284c0 .809 -.443 1.555 -1.158 1.948l-6.75 4.27a2.269 2.269 0 0 1 -2.184 0l-6.75 -4.27a2.225 2.225 0 0 1 -1.158 -1.948v-7.285c0 -.809 .443 -1.554 1.158 -1.947l6.75 -3.98a2.33 2.33 0 0 1 2.25 0l6.75 3.98h-.033"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/></svg>';
-  }
-
-  function blocksIconSvg() {
-    return '<svg class="rtst-header-tool-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M14 4a1 1 0 0 1 1 -1h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1l0 -5"/><path d="M3 14h12a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h3a2 2 0 0 1 2 2v12"/></svg>';
   }
 
   function movieCandidateQualityAdjustment(item) {
@@ -5987,10 +5900,17 @@
   async function resolvePersonalHomeSearch(query) {
     const queries = personalHomeSearchQueries(query);
     const map = new Map();
+    let answered = false;
+    let lastError = null;
     for (const apiQuery of queries) {
-      let items = [];
-      try { items = await RutubeApi.searchVideos(apiQuery, { page: 1, limit: 50, cacheTtlMs: 8 * 60 * 1000 }); }
-      catch (e) { items = []; }
+      let items;
+      try {
+        items = await RutubeApi.searchVideos(apiQuery, { page: 1, limit: 50, cacheTtlMs: 8 * 60 * 1000 });
+        answered = true;
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
       items.forEach((raw, index) => {
         const candidate = scorePersonalHomeSearchCandidate(raw, query, { queryKey: apiQuery, sourceIndex: index });
         if (!candidate) return;
@@ -5999,6 +5919,7 @@
         map.set(key, old ? RutubeCandidateScorer.mergeEvidence(old, candidate) : candidate);
       });
     }
+    if (!answered && lastError) throw lastError;
     const candidates = finalizePersonalHomeSearchRanking([...map.values()]).slice(0, PERSONAL_HOME_SEARCH_RESULTS_LIMIT);
     return { query: String(query || '').trim(), candidates };
   }
@@ -6383,10 +6304,8 @@
     const safeIndex = Math.max(0, Math.min(batches.length - 1, Number(index) || 0));
     const entry = batches[safeIndex];
     const cacheKey = entry.id || entry.file || String(safeIndex);
-    let batch = movieCache.batches.get(cacheKey);
+    const batch = movieCache.batches.get(cacheKey);
     if (!batch) throw new Error(`В локальном кэше нет подборки ${entry.title || cacheKey}. Нажми «Обновить базу» в настройках.`);
-    movieCache.currentIndex = safeIndex;
-    movieCache.currentBatch = batch;
     maybeUpdateMovieDbInBackground();
     return { indexData, entry, batch, index: safeIndex };
   }
@@ -6395,6 +6314,7 @@
     if (movieCache.index) return movieCache.index;
     if (loadMovieDbFromLocalCache()) return movieCache.index;
     await refreshMovieDbCache({ silent: false });
+    if (!movieCache.index) throw new Error('База временно недоступна.');
     return movieCache.index;
   }
 
@@ -6430,8 +6350,7 @@
     movieCache.savedAt = payload.savedAt;
   }
 
-  async function refreshMovieDbCache(options = {}) {
-    const silent = Boolean(options.silent);
+  async function fetchAndSaveMovieDb() {
     try {
       const indexData = await loadMovieJsonRemote(MOVIE_DB_INDEX_FILE);
       const batches = Array.isArray(indexData.batches) ? indexData.batches : [];
@@ -6444,15 +6363,23 @@
         packed[cacheKey] = await loadMovieJsonRemote(entry.file);
       }
       saveMovieDbToLocalCache(indexData, packed, movieDbLastRemoteSource || 'remote');
-      setGithubState('ok', `База обновлена: ${formatDateTime(new Date())}. Источник: ${movieCache.source}.`);
-      if (!silent) toast('База обновлена и сохранена локально.');
       return true;
     } catch (e) {
-      setGithubState('bad', e && e.message ? String(e.message) : String(e));
-      if (!silent) toast('Не удалось обновить базу. Используется сохранённая копия.');
       if (!movieCache.index) loadMovieDbFromLocalCache();
       return false;
     }
+  }
+
+  function refreshMovieDbCache({ silent = false } = {}) {
+    if (!movieDbRefreshInFlight) {
+      movieDbRefreshInFlight = fetchAndSaveMovieDb().finally(() => { movieDbRefreshInFlight = null; });
+    }
+    if (silent) return movieDbRefreshInFlight;
+    return movieDbRefreshInFlight.then((ok) => {
+      if (ok) toast('База обновлена и сохранена локально.');
+      else toast(movieCache.index ? 'Не удалось обновить базу. Используется сохранённая копия.' : 'База фильмов временно недоступна.');
+      return ok;
+    });
   }
 
   function movieAutoCheckState() {
@@ -6496,7 +6423,8 @@
     const state = movieAutoCheckState();
     const currentSundayStart = sundayAfternoonStart(new Date(now));
     const dueBySunday = isSundayAfternoon(new Date(now)) && state.lastAutoCheckAt < currentSundayStart;
-    const dueByInterval = !movieCache.savedAt || now - movieCache.savedAt >= MOVIE_DB_UPDATE_INTERVAL_MS;
+    const retryDue = !state.lastAutoCheckAt || now - state.lastAutoCheckAt >= MOVIE_DB_RETRY_INTERVAL_MS;
+    const dueByInterval = retryDue && (!movieCache.savedAt || now - movieCache.savedAt >= MOVIE_DB_UPDATE_INTERVAL_MS);
 
     if (dueBySunday) return { due: true, reason: 'воскресная проверка' };
     if (dueByInterval) return { due: true, reason: 'прошло 3 дня' };
@@ -6508,7 +6436,6 @@
   function refreshMovieAndCloudData() {
     if (movieAndCloudRefreshPromise) return movieAndCloudRefreshPromise;
 
-    saveCommunityLastCheckAt();
     movieAndCloudRefreshPromise = Promise.all([
       refreshMovieDbCache({ silent: true }),
       refreshCommunitySnapshot({ silent: true, force: true })
@@ -6664,95 +6591,16 @@
     }
   }
 
-  function appIconHtml(extraClass = '') {
-    const cls = ['rtst-app-icon', extraClass].filter(Boolean).join(' ');
-    return `<span class="${escapeAttribute(cls)}" data-rtst-app-icon="1" aria-hidden="true">🪠</span>`;
-  }
-
   function modalTitleHtml(title) {
-    return `<div class="rtst-modal-title-row">${appIconHtml('rtst-app-icon-title')}<div class="rtst-modal-title">${escapeHtml(title)}</div></div>`;
-  }
-
-  function loadPanelIconFromLocalCache() {
-    try {
-      const raw = localStorage.getItem(PANEL_ICON_CACHE_KEY);
-      if (!raw) return false;
-      const data = JSON.parse(raw);
-      if (!data || typeof data.src !== 'string' || !data.src.startsWith('data:image/')) return false;
-      panelIconCache = {
-        src: data.src,
-        source: String(data.source || 'cache'),
-        savedAt: Number(data.savedAt) || 0
-      };
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function syncPanelIcon() {
-    const src = panelIconCache && panelIconCache.src ? panelIconCache.src : '';
-    const title = src
-      ? `Рутубочист · иконка из ${panelIconCache.source || 'кэша'}`
-      : 'Рутубочист · иконка ещё не загружена';
-
-    document.querySelectorAll('[data-rtst-app-icon="1"]').forEach((el) => {
-      if (!el) return;
-      if (src) {
-        el.innerHTML = `<img alt="Рутубочист" src="${escapeAttribute(src)}">`;
-      } else {
-        el.textContent = '🪠';
-      }
-      if (el.id === 'rtst-panel-icon') el.title = title;
-    });
-  }
-
-  function blobToDataUrl(blob) {
-    return new Promise((resolve, reject) => {
-      try {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать иконку.'));
-        reader.readAsDataURL(blob);
-      } catch (e) {
-        reject(e);
-      }
-    });
-  }
-
-  async function refreshPanelIconCacheInBackground(force = false) {
-    if (panelIconFetchStarted && !force) return;
-    panelIconFetchStarted = true;
-
-    if (!force && panelIconCache.savedAt && Date.now() - panelIconCache.savedAt < PANEL_ICON_CACHE_TTL_MS) {
-      syncPanelIcon();
-      return;
-    }
-
-    for (const url of PANEL_ICON_URLS) {
-      try {
-        const response = await fetch(url + (url.includes('?') ? '&' : '?') + 'rtst=' + Date.now(), { cache: 'no-store' });
-        if (!response.ok) continue;
-        const blob = await response.blob();
-        const type = String(blob.type || '').toLowerCase();
-        if (blob.size > PANEL_ICON_MAX_CACHE_BYTES) continue;
-        if (type && !type.startsWith('image/')) continue;
-        const src = await blobToDataUrl(blob);
-        if (!src || !src.startsWith('data:image/')) continue;
-
-        panelIconCache = { src, source: url, savedAt: Date.now() };
-        try { localStorage.setItem(PANEL_ICON_CACHE_KEY, JSON.stringify(panelIconCache)); } catch (e) {}
-        syncPanelIcon();
-        return;
-      } catch (e) {}
-    }
-
-    syncPanelIcon();
+    return `<div class="rtst-modal-title-row">
+      ${rtstTablerIconSvg('device-tv-off', 'rtst-app-icon')}
+      <div class="rtst-modal-title">${escapeHtml(title)}</div>
+    </div>`;
   }
 
   function setGithubState(state, message) {
     githubState = { state, checkedAt: Date.now(), message: message || '' };
-    syncGithubBadge();
+    syncSettingsIndicators();
     syncMovieExternalSearchButtons();
   }
 
@@ -6787,49 +6635,21 @@
     if (communityEl) communityEl.textContent = communityStatusText();
   }
 
-  function syncGithubBadge() {
-    const btn = document.getElementById('rtst-github-link');
-    const status = document.getElementById('rtst-network-status');
-    const state = githubState.state || 'unknown';
 
-    if (btn) {
-      const versionLine = `Версия ${UI_VERSION}`;
-      btn.title = ['Открыть страницу проекта на GitHub.', versionLine].filter(Boolean).join('\n');
-    }
+  function checkGithubAvailability() {
+    if (githubCheckInFlight) return githubCheckInFlight;
 
-    syncSettingsIndicators();
-    if (!status) return;
-    status.dataset.state = state;
-    if (state === 'ok') {
-      status.textContent = '🟢 GitHub';
-      status.title = 'GitHub доступен.';
-    } else if (state === 'bad') {
-      status.textContent = '🔴 GitHub';
-      status.title = ['GitHub недоступен.', githubState.message ? `Ошибка: ${githubState.message}` : ''].filter(Boolean).join('\n');
-    } else if (state === 'checking') {
-      status.textContent = '🟡 GitHub';
-      status.title = 'Проверяю доступность GitHub.';
-    } else {
-      status.textContent = '⚪ GitHub';
-      status.title = 'GitHub ещё не проверялся.';
-    }
-  }
-
-  async function checkGithubAvailability() {
     setGithubState('checking', '');
-    try {
-      const base = MOVIE_DB_BASE_URLS[0];
-      const url = `${base}${MOVIE_DB_INDEX_FILE}?rtst=${Date.now()}`;
-      await fetchMovieJsonWithTimeout(url, Math.min(MOVIE_DB_REQUEST_TIMEOUT_MS, 10000));
-      setGithubState('ok', '');
-    } catch (e) {
-      setGithubState('bad', e && e.message ? e.message : String(e));
-    }
+    const url = `${MOVIE_DB_BASE_URLS[0]}${MOVIE_DB_INDEX_FILE}?rtst=${Date.now()}`;
+    githubCheckInFlight = fetchMovieJsonWithTimeout(url, 10000)
+      .then(
+        () => setGithubState('ok', ''),
+        (error) => setGithubState('bad', error && error.message ? error.message : String(error))
+      )
+      .finally(() => { githubCheckInFlight = null; });
+    return githubCheckInFlight;
   }
 
-  function openProjectPage() {
-    window.open(PROJECT_URL, '_blank', 'noopener,noreferrer');
-  }
 
   async function openRandomMovieSearch() {
     try {
@@ -6935,7 +6755,6 @@
       </div>
     `;
     document.documentElement.appendChild(modal);
-    syncPanelIcon();
     const textarea = document.getElementById('rtst-modal-list');
     if (textarea) textarea.focus();
     modalOpenedAt = Date.now();
@@ -7005,19 +6824,13 @@
   }
 
   function loadViewHistory() {
-    try {
-      const raw = localStorage.getItem(VIEW_HISTORY_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch (e) {
-      return {};
-    }
+    return readLocalObject(VIEW_HISTORY_KEY);
   }
 
+  let lastViewHistoryPrunedAt = 0;
+
   function saveViewHistory(history) {
-    try {
-      localStorage.setItem(VIEW_HISTORY_KEY, JSON.stringify(history || {}));
-    } catch (e) {}
+    writeLocalObject(VIEW_HISTORY_KEY, history);
   }
 
   function pruneViewHistory(history = loadViewHistory()) {
@@ -7050,7 +6863,16 @@
   }
 
   function clearViewHistory() {
-    try { localStorage.removeItem(VIEW_HISTORY_KEY); } catch (e) {}
+    try {
+      localStorage.removeItem(VIEW_HISTORY_KEY);
+    } catch (e) {
+      toast('Не удалось очистить историю просмотров.');
+      return;
+    }
+    clearPersonalHomeRenderCache();
+    movieSmartRuntime.resolved.clear();
+    const continueSection = document.querySelector('#rtst-personal-home [data-rtst-home-section="continue"]');
+    if (continueSection) continueSection.remove();
     document.querySelectorAll('.rtst-watch-badge').forEach((el) => el.remove());
     document.querySelectorAll('[data-rtst-view-state]').forEach((el) => {
       el.removeAttribute('data-rtst-view-state');
@@ -7100,11 +6922,7 @@
 
   function getCurrentVideoId() {
     const fromPage = extractRutubeVideoIdFromUrl(location.href);
-    let fromApi = '';
-    try {
-      const last = window.__rtstLastPlayOptionsSummary;
-      if (last && last.apiVideoId) fromApi = String(last.apiVideoId);
-    } catch (e) {}
+    const fromApi = lastPlayOptionsVideo && lastPlayOptionsVideo.url === location.href ? lastPlayOptionsVideo.id : '';
 
     // В режиме playlist URL у RUTUBE иногда остаётся привязан к ролику, с которого
     // открыли плейлист, тогда как сам плеер уже показывает следующую серию.
@@ -7120,7 +6938,7 @@
   function getCurrentVideoTitle() {
     try {
       const last = window.__rtstLastPlayOptionsSummary;
-      if (last && last.title) return String(last.title).slice(0, 240);
+      if (last && last.title && last.apiVideoId === getCurrentVideoId()) return String(last.title).slice(0, 240);
     } catch (e) {}
 
     const h1 = document.querySelector('h1');
@@ -7456,7 +7274,12 @@
       });
       if (!response.ok) throw new Error(`RUTUBE API ${response.status}`);
       const value = await response.json();
-      if (cacheKey && cacheTtlMs > 0) rutubeApiRuntime.cache.set(cacheKey, { at: Date.now(), value });
+      if (cacheKey && cacheTtlMs > 0) {
+        const cache = rutubeApiRuntime.cache;
+        cache.delete(cacheKey);
+        cache.set(cacheKey, { at: Date.now(), value });
+        if (cache.size > RUTUBE_API_CACHE_MAX) cache.delete(cache.keys().next().value);
+      }
       return value;
     } finally {
       if (timer) clearTimeout(timer);
@@ -8123,13 +7946,13 @@
       </div>`;
     document.documentElement.appendChild(modal);
     protectRtstUiFromCleanup(modal);
-    syncPanelIcon();
     modalOpenedAt = Date.now();
   }
 
   function syncSeriesNavigator() {
     if (!settings.enabled || settings.seriesNavigator === false || !isVideoPage() || isEmbeddedRutubePlayer()) {
       removeSeriesNavigator();
+      if (seriesRuntime.currentVideoId) seriesRuntime.requestToken += 1;
       seriesRuntime.currentVideoId = '';
       seriesRuntime.result = null;
       return;
@@ -8151,7 +7974,7 @@
     if (quick) renderSeriesNavigatorLoading(quick);
 
     Promise.resolve(resolveSeriesNavigator(videoId, title)).then((result) => {
-      if (token !== seriesRuntime.requestToken || getCurrentVideoId() !== videoId) return;
+      if (token !== seriesRuntime.requestToken || settings.seriesNavigator === false || !isVideoPage() || getCurrentVideoId() !== videoId) return;
       seriesRuntime.result = result;
       if (result) renderSeriesNavigator(result);
       else removeSeriesNavigator();
@@ -8184,28 +8007,26 @@
   }
 
   function saveVideoProgress(video, force = false) {
-    if (!settings.enabled || settings.markWatchedVideos === false || !video) return;
+    if (!settings.enabled || settings.markWatchedVideos === false || !video) return false;
 
-    let duration = Number(video.duration) || 0;
-    let currentTime = Number(video.currentTime) || 0;
-
-    if (!Number.isFinite(duration) || duration < 20 || !Number.isFinite(currentTime) || currentTime <= 0) return;
+    const duration = Number(video.duration) || 0;
+    const currentTime = Number(video.currentTime) || 0;
+    if (!Number.isFinite(duration) || duration < 20 || !Number.isFinite(currentTime) || currentTime <= 0) return false;
 
     let percent = Math.round((currentTime / duration) * 100);
     if (video.ended || percent >= 95) percent = 100;
     percent = Math.max(1, Math.min(100, percent));
-
-    if (!force && currentTime < 30 && percent < 3) return;
+    if (!force && currentTime < 30 && percent < 3) return false;
 
     const id = getCurrentVideoId();
-    if (!id) return;
+    if (!id) return false;
 
-    const nowIso = new Date().toISOString();
-    const history = loadViewHistory();
+    const history = { ...loadViewHistory() };
     const old = history[id] || {};
     const oldPercent = Number(old.percent) || 0;
     const nextPercent = Math.max(oldPercent, percent);
     const state = viewProgressState(nextPercent);
+    const nowIso = new Date().toISOString();
 
     history[id] = {
       id,
@@ -8218,8 +8039,28 @@
       completedAt: state === 'complete' ? (old.completedAt || nowIso) : old.completedAt || null
     };
 
-    saveViewHistory(pruneViewHistory(history));
-    if (state === 'complete' || state === 'watched') { personalHomeRuntime.builtAt = 0; markPersonalHomeRenderCacheDirty(); }
+    // Сортировка и TTL-очистка всей истории при каждой записи очень дороги.
+    // Достаточно делать их периодически и сразу при выходе за лимит записей.
+    const now = Date.now();
+    const needsPrune = now - lastViewHistoryPrunedAt > 5 * 60 * 1000
+      || Object.keys(history).length > VIEW_MAX_TOTAL;
+    saveViewHistory(needsPrune ? pruneViewHistory(history) : history);
+    if (needsPrune) lastViewHistoryPrunedAt = now;
+
+    // Персональную главную обновляем при значимом изменении прогресса.
+    // Dirty-маркер теперь занимает несколько байт, а не перезаписывает весь HTML-кэш.
+    if (!oldPercent || old.status !== state || nextPercent - oldPercent >= 10 || (force && nextPercent !== oldPercent)) {
+      personalHomeRuntime.builtAt = 0;
+      markPersonalHomeRenderCacheDirty();
+    }
+    return true;
+  }
+
+  function scheduleNonCriticalWork(work, timeout = 4000) {
+    if (typeof window.requestIdleCallback === 'function') {
+      return window.requestIdleCallback(() => work(), { timeout });
+    }
+    return setTimeout(work, 1400);
   }
 
   function installViewProgressTracker() {
@@ -8227,25 +8068,50 @@
     if (window[KEY]) return;
     window[KEY] = true;
 
+    const lastSaved = new WeakMap();
     function maybeSave(event, force = false) {
       const video = event && event.target instanceof HTMLMediaElement ? event.target : document.querySelector('video');
       if (!video) return;
 
       const now = Date.now();
-      const last = Number(video.dataset.rtstViewSavedAt || '0');
-      if (!force && now - last < 4500) return;
+      const previous = lastSaved.get(video);
+      if (!force && previous && now - previous.at < 15000) return;
 
-      video.dataset.rtstViewSavedAt = String(now);
-      saveVideoProgress(video, force);
+      const currentTime = Number(video.currentTime) || 0;
+      const ended = Boolean(video.ended);
+      // pause / visibilitychange / pagehide могут прийти почти одновременно.
+      // Не сериализуем всю историю несколько раз для одной и той же позиции.
+      if (force && previous && now - previous.at < 2000
+        && Math.abs(currentTime - previous.time) < 0.75 && ended === previous.ended) return;
+
+      if (saveVideoProgress(video, force)) {
+        lastSaved.set(video, { at: now, time: currentTime, ended });
+      }
     }
 
     document.addEventListener('timeupdate', (event) => maybeSave(event, false), true);
     document.addEventListener('pause', (event) => maybeSave(event, true), true);
     document.addEventListener('ended', (event) => maybeSave(event, true), true);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        maybeSave(null, true);
+        flushPendingPersonalHomeRenderCache();
+      }
+    }, true);
+    window.addEventListener('pagehide', () => {
+      maybeSave(null, true);
+      flushPendingPersonalHomeRenderCache();
+    }, true);
     window.addEventListener('beforeunload', () => maybeSave(null, true), true);
 
-    setInterval(() => maybeSave(null, false), 5000);
-    setTimeout(() => saveViewHistory(pruneViewHistory(loadViewHistory())), 2500);
+    // Вместо обязательного таймера каждые пять секунд полагаемся на события
+    // плеера. Первоначальную уборку истории выполняем в свободное время.
+    scheduleNonCriticalWork(() => {
+      const history = loadViewHistory();
+      const cleaned = pruneViewHistory(history);
+      if (Object.keys(history).length !== Object.keys(cleaned).length) saveViewHistory(cleaned);
+      lastViewHistoryPrunedAt = Date.now();
+    });
   }
 
   function getLocalViewProgress(videoId) {
@@ -8361,49 +8227,18 @@
     if (!oldBadge) card.appendChild(badge);
   }
 
-  function copyPlayerDiagnostics() {
-    const fallback = {
-      app: 'Рутубочист',
-      version: UI_VERSION,
-      url: location.href,
-      error: 'Диагностическая функция ещё не готова. Откройте страницу видео и дождитесь загрузки плеера.'
-    };
-
-    let payload = fallback;
-
-    try {
-      if (typeof window.__rtstGetPlayerDiagnostics === 'function') {
-        payload = window.__rtstGetPlayerDiagnostics();
-      }
-    } catch (e) {
-      payload = { ...fallback, error: String(e && e.message ? e.message : e) };
-    }
-
-    const json = JSON.stringify(payload, null, 2);
-
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(json)
-        .then(() => toast('Диагностика скопирована.'))
-        .catch(() => {
-          console.log('[Рутубочист] Диагностика плеера:', payload);
-          toast('Буфер обмена недоступен. Диагностика выведена в консоль.');
-        });
-    } else {
-      console.log('[Рутубочист] Диагностика плеера:', payload);
-      toast('Диагностика выведена в консоль.');
-    }
-  }
 
   function exportSettings() {
     const payload = {
       app: 'RUTUBE Sans TV', version: UI_VERSION, exportedAt: new Date().toISOString(),
       settings: {
         showHidden: settings.showHidden, hideSideMenuPolitics: settings.hideSideMenuPolitics,
-        hideShorts: settings.hideShorts, hardRemove: settings.hardRemove, cleanRutubeChrome: settings.cleanRutubeChrome,
+        hideShorts: settings.hideShorts, cleanRutubeChrome: settings.cleanRutubeChrome,
         cleanWatchPage: settings.cleanWatchPage, disableAutoplay: settings.disableAutoplay, hideComments: settings.hideComments,
         hideVideoInfo: settings.hideVideoInfo, stripPlayerAds: settings.stripPlayerAds, unlockContextMenu: settings.unlockContextMenu, swipeVideoVolume: settings.swipeVideoVolume, autoFullscreenOnRotate: settings.autoFullscreenOnRotate, hideVpnPopup: settings.hideVpnPopup, dimSearchTrash: settings.dimSearchTrash, markWatchedVideos: settings.markWatchedVideos, seriesNavigator: settings.seriesNavigator, personalHome: settings.personalHome, hideWatchedPersonalHome: settings.hideWatchedPersonalHome,
         useCommunityFilter: settings.useCommunityFilter, contributeCommunitySignals: settings.contributeCommunitySignals,
-        blockedChannels: allBlockedChannels(), blockedWords: allBlockedWords(), userChannels: settings.userChannels, userWords: settings.userWords
+        performanceMode: settings.performanceMode,
+        blockedChannels: settings.blockedChannels, blockedWords: settings.blockedWords, userChannels: settings.userChannels, userWords: settings.userWords
       },
       videoInterest: loadVideoInterestStore()
     };
@@ -8414,7 +8249,6 @@
     a.href = url; a.download = 'rutube-sans-tv-blocklist.json';
     document.documentElement.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(json).catch(() => {});
     toast('Экспорт готов: JSON скачан.');
   }
 
@@ -8429,17 +8263,16 @@
 
   function importSettingsData(data) {
     const src = data && data.settings ? data.settings : data;
-    if (!src || typeof src !== 'object') throw new Error('bad settings json');
-    const next = { ...settings };
-    for (const key of ['blockedChannels', 'blockedWords', 'userChannels', 'userWords']) { if (Array.isArray(src[key])) next[key] = unique(src[key]); }
-    for (const key of ['showHidden', 'hideSideMenuPolitics', 'hideShorts', 'hardRemove', 'cleanRutubeChrome', 'cleanWatchPage', 'disableAutoplay', 'hideComments', 'hideVideoInfo', 'stripPlayerAds', 'unlockContextMenu', 'swipeVideoVolume', 'autoFullscreenOnRotate', 'hideVpnPopup', 'dimSearchTrash', 'markWatchedVideos', 'seriesNavigator', 'personalHome', 'hideWatchedPersonalHome', 'useCommunityFilter', 'contributeCommunitySignals']) {
-      if (typeof src[key] === 'boolean') next[key] = src[key];
-    }
-    if (typeof src.cleanRutubeChrome === 'boolean' && typeof src.hideSideMenuPolitics !== 'boolean') next.hideSideMenuPolitics = src.cleanRutubeChrome;
-    if (typeof src.hideSideMenuPolitics === 'boolean' && typeof src.cleanRutubeChrome !== 'boolean') next.cleanRutubeChrome = src.hideSideMenuPolitics;
-    next.enabled = true;
+    settings = mergeSettings(src, settings);
     if (data && data.videoInterest && typeof data.videoInterest === 'object' && !Array.isArray(data.videoInterest)) saveVideoInterestStore(data.videoInterest);
-    settings = next; saveSettings(); syncPanel(); toast('Импорт применён.'); rescanNow();
+    clearPersonalHomeRenderCache();
+    movieSmartRuntime.resolved.clear();
+    const saved = saveSettings();
+    syncPanel();
+    installVpnPopupSuppressor();
+    if (settings.contributeCommunitySignals === true) scheduleCommunitySignalFlush(0);
+    if (saved) toast('Импорт применён.');
+    rescanNow();
   }
 
   function toast(message) {
@@ -8451,33 +8284,6 @@
     setTimeout(() => el.remove(), 2600);
   }
 
-  function updateCounter() {
-    const counter = document.getElementById('rtst-counter');
-    const compactCounter = document.getElementById('rtst-compact-count');
-    const count = Math.max(0, Number(hiddenCount) || 0);
-
-    if (counter) {
-      if (count > 0) {
-        counter.hidden = false;
-        counter.textContent = `скрыто на странице: ${count}`;
-      } else {
-        counter.hidden = true;
-        counter.textContent = '';
-      }
-    }
-
-    if (compactCounter) {
-      if (count > 0) {
-        compactCounter.hidden = false;
-        compactCounter.textContent = String(count);
-      } else {
-        compactCounter.hidden = true;
-        compactCounter.textContent = '';
-      }
-    }
-
-    updatePanelRouteState();
-  }
 
   function isUrgentScanReason(reason) {
     return /^(?:route|video-context|video-loadedmetadata|video-playing)/.test(String(reason || ''));
@@ -8489,31 +8295,40 @@
     scanPage(reason);
   }
 
+  let hiddenMutationScanPending = false;
+
   function scheduleScan(reason = 'scheduled', delayMs = 180) {
+    // Пока вкладка скрыта, обновлять невидимые карточки на каждый React-рендер
+    // бессмысленно. Сигнал сохраняется, а при возвращении выполняется полный проход.
+    if (document.hidden && reason === 'mutation') {
+      hiddenMutationScanPending = true;
+      return;
+    }
     if (scanTimer) clearTimeout(scanTimer);
 
     const urgent = isUrgentScanReason(reason);
+    const economy = effectivePerformanceMode() === 'economy';
+    const routineMutation = /^(?:mutation|observer-fallback)$/.test(String(reason || ''));
     const suspendedFor = suspendScanUntil > Date.now() ? suspendScanUntil - Date.now() + 120 : 0;
-    const delay = urgent ? Math.max(0, Number(delayMs) || 0) : Math.max(Number(delayMs) || 0, suspendedFor);
+    const baseDelay = Math.max(0, Number(delayMs) || 0);
+    const delay = urgent ? baseDelay : Math.max(baseDelay, suspendedFor, economy && routineMutation ? 260 : 0);
 
     scanTimer = setTimeout(() => runScheduledScan(reason), delay);
 
-    // MutationObserver раньше работал как чистый debounce: при непрерывных
-    // перестройках React таймер мог отодвигаться бесконечно. Жёсткий дедлайн
-    // гарантирует хотя бы один проход даже во время шумного SPA-перехода.
+    // Дедлайн исключает бесконечный перенос скана при непрерывных React-мутациях.
     if (!scanMaxTimer) {
-      const maxDelay = urgent ? Math.max(220, delay) : Math.max(650, delay);
+      const maxDelay = urgent ? Math.max(220, delay) : Math.max(economy ? 1000 : 650, delay);
       scanMaxTimer = setTimeout(() => runScheduledScan(`max-latency:${reason}`), maxDelay);
     }
   }
 
   function rescanNow() {
+    requestFullCardScan();
     clearAllMarks();
     scheduleScan('manual', 0);
   }
 
   function clearAllMarks() {
-    hiddenCount = 0; removedCount = 0;
     if (!settings.enabled || settings.seriesNavigator === false || !isVideoPage()) removeSeriesNavigator();
     if (!settings.enabled || !(settings.cleanRutubeChrome || settings.hideSideMenuPolitics)) restorePrimaryMenu();
     document.querySelectorAll('.rtst-hidden,.rtst-dim,.rtst-chrome-hidden,.rtst-view-hidden,.rtst-player-ad-hidden,.rtst-showcase-banner-hidden,.rtst-search-trash,.rtst-search-shorts-hidden,[data-rtst-search-trash="1"],[data-rtst-search-shorts="1"]').forEach((el) => {
@@ -8529,11 +8344,15 @@
       el.removeAttribute('data-rtst-view-state'); el.removeAttribute('data-rtst-view-percent'); el.removeAttribute('data-rtst-video-controls-owner');
     });
     document.querySelectorAll('[data-rtst-search-shorts-tab="1"]').forEach((el) => {
-      el.style.removeProperty('display');
       el.removeAttribute('data-rtst-search-shorts-tab');
       el.removeAttribute('data-rtst-reason');
     });
-    updateCounter();
+    document.querySelectorAll('[data-rtst-app-install-hidden="1"], [data-rtst-onboarding-hidden="1"]').forEach((el) => {
+      el.removeAttribute('data-rtst-app-install-hidden');
+      el.removeAttribute('data-rtst-app-install-banner-hidden');
+      el.removeAttribute('data-rtst-onboarding-hidden');
+      el.removeAttribute('data-rtst-reason');
+    });
   }
 
   function protectRtstUiFromCleanup(root = document) {
@@ -8703,12 +8522,12 @@
     if (isWatchPage()) return; 
 
     const targetItems = [
-      { text: 'моё', order: '-2' },
+      { text: 'мое', order: '-2' },
       { text: 'мои подписки', order: '-1' }
     ];
 
-    document.querySelectorAll('a[href]').forEach(a => {
-      if (a.closest('#rtst-panel')) return;
+    document.querySelectorAll('nav a[href], aside a[href], [class*="menu" i] a[href]').forEach(a => {
+      if (isRtstUiElement(a)) return;
 
       const text = normalize(a.textContent || '');
       const match = targetItems.find(item => item.text === text);
@@ -8717,22 +8536,18 @@
         const listItem = a.closest('li, [role="listitem"]') || a.parentElement;
         if (!listItem) return;
 
-        listItem.style.setProperty('order', match.order, 'important');
+        listItem.dataset.rtstSidebarOrder = '1';
+        listItem.style.setProperty('--rtst-sidebar-order', match.order);
 
         const listContainer = listItem.parentElement;
         if (listContainer) {
           const currentDisplay = getComputedStyle(listContainer).display;
           if (currentDisplay !== 'flex' && currentDisplay !== 'inline-flex') {
-            listContainer.style.setProperty('display', 'flex', 'important');
-            listContainer.style.setProperty('flex-direction', 'column', 'important');
+            listContainer.dataset.rtstSidebarReordered = '1';
           }
         }
       }
     });
-  }
-
-  function hideShortsBlocks() {
-    syncRootFlags();
   }
 
   function scanShowcaseBanners(root = document) {
@@ -8893,7 +8708,6 @@
       className: 'rtst-showcase-banner-hidden',
       dataKey: 'rtstShowcaseBannerHidden',
       reason: 'витринный баннер',
-      count: true
     });
   }
 
@@ -8982,10 +8796,9 @@
   }
 
   function hideTopRutubeAppInstallBanner(root = document) {
-    if (!settings.enabled) return 0;
+    if (!settings.enabled || !(settings.cleanRutubeChrome || settings.hideSideMenuPolitics)) return;
     const scope = root && root.querySelectorAll ? root : document;
     const EXACT_TOPBAR_SELECTOR = '[class*="app-download-topbar-module__topbar"]';
-    let count = 0;
 
     /* Начиная с мобильной разметки RUTUBE v1-42-0 баннер имеет устойчивое
        имя CSS-module: app-download-topbar-module__topbar. Это главный путь:
@@ -8996,17 +8809,6 @@
       target.dataset.rtstAppInstallBannerHidden = '1';
       target.dataset.rtstAppInstallHidden = '1';
       target.dataset.rtstReason = 'верхний баннер установки приложения RUTUBE (app-download-topbar)';
-      target.style.setProperty('display', 'none', 'important');
-      target.style.setProperty('visibility', 'hidden', 'important');
-      target.style.setProperty('height', '0', 'important');
-      target.style.setProperty('min-height', '0', 'important');
-      target.style.setProperty('max-height', '0', 'important');
-      target.style.setProperty('margin', '0', 'important');
-      target.style.setProperty('padding', '0', 'important');
-      target.style.setProperty('border', '0', 'important');
-      target.style.setProperty('overflow', 'hidden', 'important');
-      target.style.setProperty('pointer-events', 'none', 'important');
-      count += 1;
     };
 
     try {
@@ -9030,17 +8832,7 @@
       target.dataset.rtstAppInstallBannerHidden = '1';
       target.dataset.rtstAppInstallHidden = '1';
       target.dataset.rtstReason = 'верхний баннер установки приложения RUTUBE';
-      target.style.setProperty('display', 'none', 'important');
-      target.style.setProperty('visibility', 'hidden', 'important');
-      target.style.setProperty('height', '0', 'important');
-      target.style.setProperty('min-height', '0', 'important');
-      target.style.setProperty('margin', '0', 'important');
-      target.style.setProperty('padding', '0', 'important');
-      target.style.setProperty('border', '0', 'important');
-      target.style.setProperty('overflow', 'hidden', 'important');
-      count += 1;
     }
-    return count;
   }
 
   function findRutubeAppInstallPromoContainer(el) {
@@ -9071,7 +8863,7 @@
   }
 
   function hideRutubeAppInstallPromos(root = document) {
-    if (!settings.enabled) return;
+    if (!settings.enabled || !(settings.cleanRutubeChrome || settings.hideSideMenuPolitics)) return;
     hideTopRutubeAppInstallBanner(root);
     const scope = root && root.querySelectorAll ? root : document;
     const markers = [];
@@ -9108,6 +8900,7 @@
         if (parent && isRutubeAppInstallPromo(parent)) target = parent;
       }
       if (!target || hidden.has(target) || isRtstUiElement(target)) continue;
+      if (target.dataset.rtstAppInstallHidden === '1') continue;
 
       /* Модалку лучше сначала закрыть её собственной кнопкой: так React
          освобождает focus-lock и overflow страницы. */
@@ -9124,11 +8917,7 @@
 
       target.dataset.rtstAppInstallHidden = '1';
       target.dataset.rtstReason = 'предложение установить приложение RUTUBE';
-      target.style.setProperty('display', 'none', 'important');
-      target.style.setProperty('visibility', 'hidden', 'important');
-      target.style.setProperty('pointer-events', 'none', 'important');
       hidden.add(target);
-      hiddenCount += 1;
     }
   }
 
@@ -9142,26 +8931,53 @@
       if (!root || typeof MutationObserver !== 'function') return;
       hideRutubeAppInstallPromos(document);
 
+      const appPromoStructureSelector = [
+        '[class*="app-download-topbar-module__"]',
+        '[role="dialog"]', '[aria-modal="true"]',
+        '[data-testid*="popup" i]', '[class*="modal" i]', '[class*="popup" i]',
+        'a[href*="promo.rutubelist.ru" i]', 'a[href$=".apk" i]',
+        'a[download*="Rutube" i]'
+      ].join(',');
+      const installActionText = /(установить|скачать приложение|приложение rutube)/i;
       const appObserver = new MutationObserver((mutations) => {
-        if (!settings.enabled) return;
-        let needsTopSweep = false;
+        if (!settings.enabled || !(settings.cleanRutubeChrome || settings.hideSideMenuPolitics)) return;
+        const candidates = new Set();
         for (const mutation of mutations) {
+          if (mutation.target && isRtstUiElement(mutation.target)) continue;
           if (mutation.type === 'characterData') {
             const parent = mutation.target && mutation.target.parentElement;
-            if (parent && !isRtstUiElement(parent)) hideRutubeAppInstallPromos(parent);
-            needsTopSweep = true;
+            if (!parent || isRtstUiElement(parent)) continue;
+            // Реакция на дописывание текста только в возможном баннере/диалоге.
+            const container = parent.closest && parent.closest(appPromoStructureSelector);
+            if (container && (installActionText.test(String(parent.textContent || '').slice(0, 300)) ||
+                /app-download-topbar-module__/.test(String(container.className || '')))) {
+              candidates.add(container);
+            }
             continue;
           }
-          for (const node of mutation.addedNodes || []) {
+          for (const node of mutation.addedNodes) {
             if (!node || node.nodeType !== 1 || isRtstUiElement(node)) continue;
-            hideRutubeAppInstallPromos(node);
-            needsTopSweep = true;
+            const isStructure = node.matches && node.matches(appPromoStructureSelector);
+            const containsStructure = !isStructure && node.querySelector && node.querySelector(appPromoStructureSelector);
+            const nearPromo = node.closest && node.closest(appPromoStructureSelector);
+            const isInstallButton = (node.matches && node.matches('button, a, [role="button"]')) &&
+              installActionText.test(String(node.textContent || '').slice(0, 160));
+            // Не считываем textContent больших React-веток: это собирает текст
+            // всего поддерева. Достаточно отдельных текстовых элементов.
+            const smallText = node.childElementCount === 0 &&
+              installActionText.test(String(node.textContent || '').slice(0, 160));
+            const explicitPromoText = smallText &&
+              /(приложение rutube|установить приложение|в нём удобнее)/i.test(String(node.textContent || '').slice(0, 160));
+            if (isStructure || containsStructure) candidates.add(node);
+            else if (nearPromo && (isInstallButton || smallText)) candidates.add(nearPromo);
+            else if (isInstallButton) candidates.add(node);
+            else if (explicitPromoText) candidates.add(node.parentElement || node);
           }
         }
-        /* Баннер иногда собирается несколькими независимыми React-вставками:
-           сначала текст, потом кнопка. После пачки мутаций один раз проверяем
-           уже собранную верхнюю область целиком. */
-        if (needsTopSweep) hideTopRutubeAppInstallBanner(document);
+        if (!candidates.size) return;
+        // Не запускаем поиск по каждой кнопке и каждому span: одна обработка
+        // на кандидатный поддеревья, затем одна страховка для верхнего баннера.
+        candidates.forEach((node) => hideRutubeAppInstallPromos(node));
       });
       appObserver.observe(root, { childList: true, subtree: true, characterData: true });
     };
@@ -9188,6 +9004,7 @@
   }
 
   function hideBackgroundModeSubscriptionPopup(root = document) {
+    if (!settings.enabled || settings.stripPlayerAds === false) return;
     const scope = root && root.querySelectorAll ? root : document;
     const candidates = [];
 
@@ -9221,7 +9038,6 @@
         }
       } catch (e) {}
 
-      if (popup.dataset.rtstBackgroundModeHidden !== '1') hiddenCount += 1;
       popup.dataset.rtstBackgroundModeHidden = '1';
       popup.dataset.rtstReason = 'попап фонового режима RUTUBE';
       popup.classList.add('rtst-player-ad-hidden');
@@ -9284,7 +9100,6 @@
         }
       } catch (e) {}
 
-      if (overlay.dataset.rtstOnboardingHidden !== '1') hiddenCount += 1;
       overlay.dataset.rtstOnboardingHidden = '1';
       overlay.dataset.rtstReason = 'промо-попап RUTUBE';
       overlay.classList.add('rtst-chrome-hidden');
@@ -9330,7 +9145,6 @@
       }
     });
 
-    closeAndHidePlayerCommunicationBanners(scope);
     hideLikelyCornerAdOverlays(scope);
   }
 
@@ -9475,7 +9289,6 @@
       className: 'rtst-player-ad-hidden',
       dataKey: 'rtstPlayerAdHidden',
       reason: 'реклама плеера',
-      count: true,
       force: true
     });
   }
@@ -9495,7 +9308,6 @@
           el.dataset.rtstSkipClicked = '1';
           el.style.setProperty('pointer-events', 'auto', 'important');
           el.click();
-          hiddenCount += 1;
         } catch (e) {}
       }
     }
@@ -9516,6 +9328,7 @@
       // Раньше после clearAllMarks() следовала ещё одна пауза, и именно в ней
       // интерфейс RUTUBE успевал остаться полностью «неочищенным».
       clearAllMarks();
+      requestFullCardScan();
       suspendScanUntil = 0;
     }
 
@@ -9526,56 +9339,47 @@
 
     syncRutubeTheme();
     syncRootFlags();
-    createPanel();
     syncPersonalHomeHeaderTools();
     syncPersonalHomeFindButton();
     protectRtstUiFromCleanup(document);
-    bindRtstThumbnailFallbacks(document);
-    syncRutubePopupCloseProxy();
+    scheduleThumbnailFallbackBinding();
     hideRutubeAppInstallPromos(document);
     hideBackgroundModeSubscriptionPopup(document);
     hideOnboardingInventoryPopups(document);
     hideEridAds(document);
+    scanAutoplayVideos();
     if (isEmbeddedRutubePlayer()) return;
-    refreshLegacyControls();
 
-    if (!settings.enabled) { syncRutubePopupCloseProxy(); removePersonalHome(); clearAllMarks(); updateCounter(); return; }
+    if (!settings.enabled) { removePersonalHome(); clearAllMarks(); return; }
 
-    addCurrentChannelButton();
     addHomeButtonNearSubscribe();
     syncNativeVideoReactionButtons();
     syncSeriesNavigator();
 
-    hiddenCount = removedCount;
     scanPlayerAds(document);
-    hideBackgroundModeSubscriptionPopup(document);
-    hideOnboardingInventoryPopups(document);
     scanShowcaseBanners(document);
+    if (!(isHomePage() || isHomeFeedPage()) || settings.personalHome === false) removePersonalHome();
 
     if (isMyPage()) {
       if (settings.hideSideMenuPolitics || settings.cleanRutubeChrome) {
         scanNavigationLinks();
         cleanRutubeChrome();
-        scanShowcaseBanners(document);
         reorderSidebar();
       }
       applyHiddenVisibility();
-      updateCounter();
-      return;
+        return;
     }
 
     if (isSearchPage()) {
-      scanCards({ skipShorts: true });
+      scanCards({ skipShorts: true, incremental: !urlChanged && /^(?:mutation|max-latency:mutation)/.test(reason) });
       scanSearchTrashCards();
       cleanSearchShortsTab();
       hideSearchShortsCardsSafe();
       if (settings.hideSideMenuPolitics || settings.cleanRutubeChrome) {
         cleanRutubeChromeSearchSafe();
       }
-      if (settings.disableAutoplay) scanAutoplayVideos();
       applyHiddenVisibility();
-      updateCounter();
-      return;
+        return;
     }
 
     if ((isHomePage() || isHomeFeedPage()) && settings.personalHome !== false) {
@@ -9586,40 +9390,22 @@
       }
       syncPersonalHome(false);
       applyHiddenVisibility();
-      updateCounter();
-      return;
+        return;
     }
 
-    removePersonalHome();
-    scanCards();
+    scanCards({ incremental: !urlChanged && /^(?:mutation|max-latency:mutation)/.test(reason) });
     if (settings.hideSideMenuPolitics || settings.cleanRutubeChrome) {
       scanNavigationLinks();
       cleanRutubeChrome();
-      scanShowcaseBanners(document);
       reorderSidebar();
     }
-    hideShortsBlocks();
     if (settings.cleanWatchPage) cleanWatchPage();
-    if (settings.disableAutoplay) scanAutoplayVideos();
 
     applyHiddenVisibility();
-    updateCounter();
   }
 
   function cleanSearchShortsTab() {
-    if (!isSearchPage()) return;
-
-    try {
-      document.querySelectorAll('[data-rtst-search-shorts-tab="1"]').forEach((tab) => {
-        if (!settings.enabled || !settings.hideShorts) {
-          tab.style.removeProperty('display');
-          tab.removeAttribute('data-rtst-search-shorts-tab');
-          tab.removeAttribute('data-rtst-reason');
-        }
-      });
-    } catch (e) {}
-
-    if (!settings.enabled || !settings.hideShorts) return;
+    if (!settings.enabled || !settings.hideShorts || !isSearchPage()) return;
 
     try {
       document.querySelectorAll('.search-filters-module__searchFiltersBase button[role="tab"], .search-filters-module__searchFiltersBase [role="tab"]').forEach((tab) => {
@@ -9633,7 +9419,6 @@
         // иначе RUTUBE на первом рендере может решить, что результатов тоже не надо.
         tab.dataset.rtstSearchShortsTab = '1';
         tab.dataset.rtstReason = 'скрыто, вкладка Shorts в поиске';
-        tab.style.setProperty('display', 'none', 'important');
       });
     } catch (e) {}
   }
@@ -9701,7 +9486,6 @@
       const target = findSearchShortsHideTarget(card, link);
       if (!target) return;
 
-      if (target.dataset.rtstSearchShorts !== '1') hiddenCount += 1;
       target.dataset.rtstSearchShorts = '1';
       target.dataset.rtstHidden = '1';
       target.dataset.rtstHideTarget = '1';
@@ -9819,37 +9603,195 @@
     });
   }
 
+  // В первую очередь проверяем ссылки на видео, а не все a[href] на странице.
+  // Попавшие через SPA новые поддеревья проверяются отдельно от старых карточек.
+  const RTST_VIDEO_CARD_LINK_SELECTOR = 'a[href*="/video/"]';
+  const RTST_CARD_MUTATION_ROOT_LIMIT = 100;
+  const pendingCardMutationRoots = new Set();
+  let pendingCardFullScan = true;
+  const RTST_ECONOMY_CARD_BATCH_SIZE = 90;
+  let pendingEconomyCardBatch = null;
+
+  function cancelEconomyCardBatch() {
+    const batch = pendingEconomyCardBatch;
+    if (!batch) return;
+    if (batch.timer !== null) {
+      if (batch.usesIdle && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(batch.timer);
+      } else {
+        clearTimeout(batch.timer);
+      }
+    }
+    pendingEconomyCardBatch = null;
+  }
+
+  function requestFullCardScan() {
+    pendingCardFullScan = true;
+    pendingCardMutationRoots.clear();
+    cancelEconomyCardBatch();
+  }
+
+  function queueCardMutationRoots(mutations) {
+    if (pendingCardFullScan) return;
+    for (const mutation of mutations) {
+      if (!mutation || mutation.type !== 'childList' || ignoreRutubeObserverNode(mutation.target)) continue;
+      for (const node of mutation.addedNodes) {
+        if (ignoreRutubeObserverNode(node)) continue;
+        if (!node.matches || !node.querySelector) continue;
+        if (!node.matches(RTST_VIDEO_CARD_LINK_SELECTOR) && !node.querySelector(RTST_VIDEO_CARD_LINK_SELECTOR)) continue;
+        pendingCardMutationRoots.add(node);
+      }
+      // Если React заменил ссылку внутри старой карточки, проверим также её
+      // родителя: ID мог смениться при переиспользовании одного DOM-элемента.
+      for (const node of mutation.removedNodes) {
+        if (!node || node.nodeType !== 1 || !node.matches) continue;
+        if (!node.matches(RTST_VIDEO_CARD_LINK_SELECTOR) &&
+            !(node.querySelector && node.querySelector(RTST_VIDEO_CARD_LINK_SELECTOR))) continue;
+        if (mutation.target && mutation.target.nodeType === 1) pendingCardMutationRoots.add(mutation.target);
+      }
+      if (pendingCardMutationRoots.size > RTST_CARD_MUTATION_ROOT_LIMIT) {
+        requestFullCardScan();
+        return;
+      }
+    }
+  }
+
+  function candidateVideoLinksForScan(roots) {
+    const links = [];
+    const seen = new Set();
+    for (const root of roots) {
+      if (!root || (root !== document && !root.isConnected)) continue;
+      if (root !== document && root.matches && root.matches(RTST_VIDEO_CARD_LINK_SELECTOR) && !seen.has(root)) {
+        seen.add(root); links.push(root);
+      }
+      if (!root.querySelectorAll) continue;
+      for (const link of root.querySelectorAll(RTST_VIDEO_CARD_LINK_SELECTOR)) {
+        if (!seen.has(link)) { seen.add(link); links.push(link); }
+      }
+    }
+    return links;
+  }
+
+  function resetReusedVideoCard(card, previousId) {
+    // RUTUBE иногда подменяет содержимое карточки, сохраняя сам DOM-узел.
+    // Старые кнопки/бейджи при смене video_id должны исчезнуть.
+    card.querySelectorAll('.rtst-interest-controls, .rtst-block-btn[data-rtst-action="block-card-channel"], .rtst-watch-badge')
+      .forEach((el) => el.remove());
+    card.removeAttribute('data-rtst-processed');
+    card.removeAttribute('data-rtst-card');
+    card.removeAttribute('data-rtst-video-controls-owner');
+    card.removeAttribute('data-rtst-view-state');
+    card.removeAttribute('data-rtst-view-percent');
+    if (previousId) card.querySelectorAll('[data-rtst-video-controls-owner]').forEach((el) => {
+      if (el.dataset.rtstVideoControlsOwner === previousId) {
+        el.removeAttribute('data-rtst-processed');
+        el.removeAttribute('data-rtst-card');
+        el.removeAttribute('data-rtst-video-controls-owner');
+      }
+    });
+  }
+
+  function processVideoCardCandidate(link, skipShorts, blockedLists, interestStoreRef) {
+    if (!link || !link.isConnected || isRutubeNavigationElement(link) || !isVideoLikeLink(link)) return;
+    const videoId = extractRutubeVideoIdFromUrl(link.href || '');
+    if (!videoId) return;
+    const card = findCard(link);
+    if (!card || card.closest('#rtst-panel') || isRtstUiElement(card) ||
+        card.closest('.rtst-hidden,[data-rtst-hidden="1"]')) return;
+
+    const oldId = String(card.dataset.rtstVideoControlsOwner || '');
+    if (card.dataset.rtstProcessed === '1') {
+      if (!oldId || oldId === videoId) return;
+      // React переиспользует карточку для другого video_id. Не переносим
+      // на новый ролик старые кнопки, если старый ID больше не встречается.
+      if (card.querySelector(`a[href*="${oldId}"]`)) return;
+      resetReusedVideoCard(card, oldId);
+    }
+
+    if (hasVideoControlsOwner(card, videoId) || cardHasNestedVideoControlsOwner(card, videoId)) return;
+    applyWatchProgressBadge(card, link);
+    card.dataset.rtstProcessed = '1';
+    card.dataset.rtstCard = '1';
+    card.dataset.rtstVideoControlsOwner = videoId;
+
+    const info = readCardInfo(card, link);
+    addBlockChannelButton(card, info.channel, info.channelId);
+    if (!interestStoreRef.value && !isWatchPage()) interestStoreRef.value = loadVideoInterestStore();
+    addVideoInterestButtons(card, info, link, interestStoreRef.value);
+    const reason = getBlockReason(info, { skipShorts, prepared: blockedLists });
+    if (reason) hideElement(card, reason);
+  }
+
+  function drainEconomyCardBatch(batch) {
+    if (pendingEconomyCardBatch !== batch) return;
+    batch.timer = null;
+    // При SPA-переходе и смене настроек очередь больше не актуальна.
+    if (batch.url !== location.href || effectivePerformanceMode() !== 'economy') {
+      cancelEconomyCardBatch();
+      return;
+    }
+    if (document.hidden) return; // При возвращении выполняется обычный полный скан.
+
+    const blockedLists = preparedBlockedLists();
+    const interestStoreRef = { value: null };
+    const count = Math.min(RTST_ECONOMY_CARD_BATCH_SIZE, batch.queue.length - batch.offset);
+    for (let n = 0; n < count; n += 1) {
+      const entry = batch.queue[batch.offset++];
+      batch.seen.delete(entry.link);
+      processVideoCardCandidate(entry.link, entry.skipShorts, blockedLists, interestStoreRef);
+    }
+    if (batch.offset >= batch.queue.length) {
+      pendingEconomyCardBatch = null;
+      return;
+    }
+    // Порции ограничивают длительность одного JS-задачи. Пауза до 150 мс
+    // позволяет сначала дорисовать интерфейс, а потом завершить длинную ленту.
+    const next = () => drainEconomyCardBatch(batch);
+    if (typeof window.requestIdleCallback === 'function') {
+      batch.usesIdle = true;
+      batch.timer = window.requestIdleCallback(next, { timeout: 150 });
+    } else {
+      batch.usesIdle = false;
+      batch.timer = setTimeout(next, 20);
+    }
+  }
+
   function scanCards(options = {}) {
     const skipShorts = Boolean(options && options.skipShorts);
-    purgeInvalidVideoControls();
-    // Контролы относятся к видео, поэтому главным якорем здесь может быть только
-    // ссылка на видео. Раньше сюда также попадали ссылки канала из той же карточки:
-    // RUTUBE иногда оборачивает их другим вложенным "card", и одна визуальная
-    // карточка получала второй комплект кнопок.
-    const links = Array.from(document.querySelectorAll('a[href]')).filter((a) => isVideoLikeLink(a));
-    for (const link of links) {
-      if (isRutubeNavigationElement(link)) continue;
-      const videoId = extractRutubeVideoIdFromUrl(link.href || '');
-      if (!videoId) continue;
-      const card = findCard(link);
-      if (!card || card.closest('#rtst-panel') || isRtstUiElement(card)) continue;
-      applyWatchProgressBadge(card, link);
+    const incremental = Boolean(options && options.incremental);
+    const fullScan = !incremental || pendingCardFullScan;
+    const roots = fullScan ? [document] : Array.from(pendingCardMutationRoots);
+    pendingCardMutationRoots.clear();
+    pendingCardFullScan = false;
+    if (!roots.length) return;
+    if (fullScan) purgeInvalidVideoControls();
 
-      // Один video_id -> один хозяин набора кнопок в пределах вложенной структуры.
-      // Проверяем и предка, и уже обработанного потомка, чтобы порядок ссылок в DOM
-      // больше не влиял на количество сердечек.
-      if (hasVideoControlsOwner(card, videoId) || cardHasNestedVideoControlsOwner(card, videoId)) continue;
-      if (card.dataset.rtstProcessed === '1') continue;
-      card.dataset.rtstProcessed = '1';
-      card.dataset.rtstCard = '1';
-      card.dataset.rtstVideoControlsOwner = videoId;
-
-      const info = readCardInfo(card, link);
-      addBlockChannelButton(card, info.channel, info.channelId);
-      addVideoInterestButtons(card, info, link);
-      const reason = getBlockReason(info, { skipShorts });
-      if (reason) hideElement(card, reason);
+    const links = candidateVideoLinksForScan(roots);
+    if (effectivePerformanceMode() !== 'economy') {
+      cancelEconomyCardBatch();
+      const blockedLists = preparedBlockedLists();
+      const interestStoreRef = { value: null };
+      for (const link of links) processVideoCardCandidate(link, skipShorts, blockedLists, interestStoreRef);
+      return;
     }
+
+    // В экономном режиме новые карточки дополняют действующую очередь:
+    // её нельзя просто отбросить из-за следующей мутации React.
+    if (fullScan || !pendingEconomyCardBatch || pendingEconomyCardBatch.url !== location.href) {
+      cancelEconomyCardBatch();
+      pendingEconomyCardBatch = {
+        url: location.href, queue: [], offset: 0, seen: new Set(), timer: null, usesIdle: false
+      };
+    }
+    const batch = pendingEconomyCardBatch;
+    for (const link of links) {
+      if (batch.seen.has(link)) continue;
+      batch.seen.add(link);
+      batch.queue.push({ link, skipShorts });
+    }
+    // Запускаем первую порцию немедленно. Если следующая уже запланирована,
+    // оставляем таймер, чтобы не превращать каждую мутацию в полный проход.
+    if (batch.timer === null) drainEconomyCardBatch(batch);
   }
 
   function containsVideoPlayer(el) {
@@ -10013,14 +9955,51 @@
       .filter(([id, row]) => {
         if (!id || !row || typeof row !== 'object') return false;
         const status = String(row.status || '');
-        if (kind === 'partial') return !/^(?:complete|watched)$/i.test(status) && Number(row.percent) >= 3;
+        if (kind === 'partial') {
+          const percent = Number(row.percent);
+          return !/^complete$/i.test(status) && percent >= 3 && percent < 95;
+        }
         return /^(?:complete|watched)$/i.test(status);
       })
       .sort((a, b) => (Date.parse(b[1].updatedAt || '') || 0) - (Date.parse(a[1].updatedAt || '') || 0));
   }
 
+  function isPersonalHomeContinueHidden(videoId) {
+    if (personalHomeContinueHiddenInMemory.has(videoId)) return true;
+    try {
+      return localStorage.getItem(PERSONAL_HOME_CONTINUE_HIDDEN_PREFIX + videoId) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function applyPersonalHomeContinueHides(root) {
+    const section = root && root.querySelector('[data-rtst-home-section="continue"]');
+    if (!section) return;
+    for (const card of section.querySelectorAll('.rtst-ph-card')) {
+      if (isPersonalHomeContinueHidden(card.dataset.rtstVideoId)) card.remove();
+    }
+    if (section.querySelector('.rtst-ph-card')) return;
+    section.remove();
+    if (!root.querySelector('.rtst-ph-section')) root.insertAdjacentHTML('afterbegin', PERSONAL_HOME_EMPTY_HTML);
+  }
+
+  function hidePersonalHomeContinueCard(root, videoId) {
+    if (!videoId) return;
+    // Отдельный ключ для каждого видео позволяет скрывать разные карточки в нескольких вкладках.
+    try {
+      localStorage.setItem(PERSONAL_HOME_CONTINUE_HIDDEN_PREFIX + videoId, '1');
+    } catch (e) {
+      personalHomeContinueHiddenInMemory.add(videoId);
+    }
+    applyPersonalHomeContinueHides(root);
+    markPersonalHomeRenderCacheDirty();
+  }
+
   async function loadPersonalHomeContinue() {
-    const rows = personalHomeHistoryRows('partial').slice(0, 8);
+    const rows = personalHomeHistoryRows('partial')
+      .filter(([id]) => !isPersonalHomeContinueHidden(id))
+      .slice(0, 8);
     const result = [];
     await Promise.all(rows.map(async ([id, progress]) => {
       let raw = null;
@@ -10196,7 +10175,7 @@
     return list.sort((a, b) => Number(b.homeRankScore || 0) - Number(a.homeRankScore || 0)).slice(0, 28);
   }
 
-  function personalHomeCardHtml(candidate) {
+  function personalHomeCardHtml(candidate, section) {
     if (!candidate) return '';
     const thumbImg = rtstThumbnailImgHtml(candidate, '', 'rtst-ph-thumb-empty');
     const thumb = thumbImg || '<span class="rtst-ph-thumb-empty">▶</span>';
@@ -10210,7 +10189,10 @@
     if (date) meta.push(escapeHtml(date));
     const currentInterest = getVideoInterest(candidate.id);
     const signal = currentInterest ? Number(currentInterest.signal) || 0 : 0;
-    const canBlock = Boolean(candidate.author || candidate.authorId);
+    const titleAttr = escapeAttribute(candidate.title);
+    const primaryAction = section === 'continue'
+      ? `<button type="button" class="rtst-ph-card-action" data-rtst-action="personal-home-hide-continue" title="Скрыть из «Продолжить»" aria-label="Скрыть из «Продолжить»">${rtstTablerIconSvg('eye-off')}</button>`
+      : `<button type="button" class="rtst-ph-card-action" data-rtst-action="personal-home-search-title" data-rtst-title="${titleAttr}" title="Найти видео по названию" aria-label="Найти видео по названию">${rtstTablerIconSvg('input-search')}</button>`;
     return `
       <div class="rtst-ph-card" data-rtst-card="1" data-rtst-video-id="${escapeAttribute(candidate.id)}">
         <a class="rtst-ph-card-main" href="${escapeAttribute(candidate.url)}">
@@ -10221,19 +10203,19 @@
           </div>
         </a>
         <div class="rtst-ph-card-actions">
-          ${canBlock ? `<button type="button" class="rtst-block-btn" data-rtst-action="block-card-channel" data-rtst-channel="${escapeAttribute(candidate.author || '')}" data-rtst-channel-id="${escapeAttribute(candidate.authorId || '')}" title="Скрыть канал: ${escapeAttribute(candidate.author || 'канал')}" aria-label="Скрыть канал: ${escapeAttribute(candidate.author || 'канал')}">${pooIconSvg()}</button>` : ''}
-          <button type="button" class="rtst-interest-btn" data-rtst-action="rate-card-video" data-rtst-video-id="${escapeAttribute(candidate.id)}" data-rtst-title="${escapeAttribute(candidate.title)}" data-rtst-channel="${escapeAttribute(candidate.author || '')}" data-rtst-channel-id="${escapeAttribute(candidate.authorId || '')}" data-signal="1" data-active="${signal > 0 ? '1' : '0'}" title="Интересно" aria-label="Интересно">${interestIconSvg(1)}</button>
-          <button type="button" class="rtst-interest-btn" data-rtst-action="rate-card-video" data-rtst-video-id="${escapeAttribute(candidate.id)}" data-rtst-title="${escapeAttribute(candidate.title)}" data-rtst-channel="${escapeAttribute(candidate.author || '')}" data-rtst-channel-id="${escapeAttribute(candidate.authorId || '')}" data-signal="-1" data-active="${signal < 0 ? '1' : '0'}" title="Неинтересно" aria-label="Неинтересно">${interestIconSvg(-1)}</button>
+          ${primaryAction}
+          <button type="button" class="rtst-interest-btn" data-rtst-action="rate-card-video" data-rtst-video-id="${escapeAttribute(candidate.id)}" data-rtst-title="${titleAttr}" data-rtst-channel="${escapeAttribute(candidate.author || '')}" data-rtst-channel-id="${escapeAttribute(candidate.authorId || '')}" data-signal="1" data-active="${signal > 0 ? '1' : '0'}" title="Интересно" aria-label="Интересно">${interestIconSvg(1)}</button>
+          <button type="button" class="rtst-interest-btn" data-rtst-action="rate-card-video" data-rtst-video-id="${escapeAttribute(candidate.id)}" data-rtst-title="${titleAttr}" data-rtst-channel="${escapeAttribute(candidate.author || '')}" data-rtst-channel-id="${escapeAttribute(candidate.authorId || '')}" data-signal="-1" data-active="${signal < 0 ? '1' : '0'}" title="Неинтересно" aria-label="Неинтересно">${interestIconSvg(-1)}</button>
         </div>
       </div>`;
   }
 
-  function personalHomeSectionHtml(title, note, items) {
+  function personalHomeSectionHtml(section, title, icon, items) {
     if (!Array.isArray(items) || !items.length) return '';
     return `
-      <section class="rtst-ph-section">
-        <div class="rtst-ph-section-head"><div class="rtst-ph-section-title">${escapeHtml(title)}</div></div>
-        <div class="rtst-ph-grid">${items.map(personalHomeCardHtml).join('')}</div>
+      <section class="rtst-ph-section" data-rtst-home-section="${section}">
+        <div class="rtst-ph-section-head"><div class="rtst-ph-section-title">${rtstTablerIconSvg(icon)}${escapeHtml(title)}</div></div>
+        <div class="rtst-ph-grid">${items.map((candidate) => personalHomeCardHtml(candidate, section)).join('')}</div>
       </section>`;
   }
 
@@ -10289,7 +10271,7 @@
       else byVideo.set(candidate.id, RutubeCandidateScorer.mergeEvidence(byVideo.get(candidate.id), candidate));
     }
 
-    // Затем схлопываем эпизоды одного сериала. В «Для вас» сериал является
+    // Затем схлопываем эпизоды одного сериала. В «Рекомендациях» сериал является
     // одной рекомендацией, а не поводом занять десять карточек десятью сериями.
     const series = new Map();
     const singles = [];
@@ -10332,10 +10314,10 @@
 
   function personalHomeDocumentHtml(continueItems, forYouItems) {
     const sections = [
-      personalHomeSectionHtml('Продолжить просмотр', '', continueItems),
-      personalHomeSectionHtml('Для вас', '', forYouItems)
-    ].filter(Boolean).join('');
-    return `${sections || '<div class="rtst-ph-empty">Пока недостаточно данных для персональной ленты. Несколько просмотров и оценок это исправят.</div>'}`;
+      personalHomeSectionHtml('continue', 'Продолжить', 'eye-pause', continueItems),
+      personalHomeSectionHtml('recommendations', 'Рекомендации', 'eye-bolt', forYouItems)
+    ].join('');
+    return sections || PERSONAL_HOME_EMPTY_HTML;
   }
 
   function findPersonalHomeMount() {
@@ -10362,29 +10344,51 @@
   }
 
   function removePersonalHome() {
-    document.querySelectorAll('[data-rtst-native-home-hidden="1"]').forEach((el) => {
+    const root = document.getElementById('rtst-personal-home');
+    const mount = personalHomeRuntime.mount || (root && root.parentElement);
+    if (!mount && !root) return;
+    const scope = mount || document;
+    scope.querySelectorAll('[data-rtst-native-home-hidden="1"]').forEach((el) => {
       el.classList.remove('rtst-native-home-hidden');
       el.removeAttribute('data-rtst-native-home-hidden');
     });
-    const root = document.getElementById('rtst-personal-home');
     if (root) root.remove();
     personalHomeRuntime.mount = null;
   }
 
   async function buildPersonalHome() {
     const profile = await buildPersonalHomeProfile();
-    personalHomeRuntime.profile = profile;
     const [continueItems, afterWatched, feedItems] = await Promise.all([
       loadPersonalHomeContinue(),
       loadPersonalHomeAfterWatched(profile),
       loadPersonalHomeFeed(profile)
     ]);
     const forYouItems = mergePersonalHomeRecommendations(afterWatched, feedItems, 28);
-    return personalHomeDocumentHtml(continueItems, forYouItems);
+    return { html: personalHomeDocumentHtml(continueItems, forYouItems), profile };
   }
 
   function personalHomeBrandHtml() {
     return '<div class="rtst-ph-loading rtst-ph-brand"><div class="rtst-ph-brand-title">РУТУБОЧИСТ</div><div class="rtst-ph-brand-slogan">Мне это не нравится!</div></div>';
+  }
+
+  // Сохраняем быстрый синхронный тёплый старт из localStorage, но больше
+  // не читаем и не переписываем до 1,5 МБ HTML ради отметки устаревания.
+  // Саму запись объёмного HTML переносим на свободное время браузера.
+  let pendingPersonalHomeCacheSave = null;
+  let personalHomeCacheSaveHandle = null;
+  let personalHomeCacheSaveUsesIdle = false;
+  let personalHomeCacheRevision = 0;
+
+  function cancelPendingPersonalHomeRenderCacheSave() {
+    if (personalHomeCacheSaveHandle !== null) {
+      if (personalHomeCacheSaveUsesIdle && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(personalHomeCacheSaveHandle);
+      } else {
+        clearTimeout(personalHomeCacheSaveHandle);
+      }
+    }
+    personalHomeCacheSaveHandle = null;
+    pendingPersonalHomeCacheSave = null;
   }
 
   function loadPersonalHomeRenderCache() {
@@ -10399,15 +10403,22 @@
       const age = builtAt ? Date.now() - builtAt : Infinity;
       if (!data || Number(data.schema) !== PERSONAL_HOME_RENDER_CACHE_SCHEMA || !html || !html.includes('rtst-ph-') || age > PERSONAL_HOME_RENDER_CACHE_MAX_AGE_MS) {
         localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_KEY);
+        localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY);
         return false;
       }
       personalHomeRuntime.html = html;
       personalHomeRuntime.builtAt = builtAt;
-      personalHomeRuntime.cacheDirty = data.dirty === true;
+      // Поддерживаем старый формат dirty внутри объекта, чтобы кеш предыдущих
+      // версий остался читаемым без миграции и потери тёплого старта.
+      personalHomeRuntime.cacheDirty = data.dirty === true
+        || localStorage.getItem(PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY) === '1';
       personalHomeRuntime.renderToken = `disk:${builtAt}:${html.length}`;
       return true;
     } catch (e) {
-      try { localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_KEY); } catch (ignore) {}
+      try {
+        localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_KEY);
+        localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY);
+      } catch (ignore) {}
       return false;
     }
   }
@@ -10422,6 +10433,7 @@
         dirty: false,
         html: cleanHtml
       }));
+      localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY);
       personalHomeRuntime.diskLoaded = true;
       personalHomeRuntime.cacheDirty = false;
       return true;
@@ -10430,20 +10442,47 @@
     }
   }
 
+  function flushPendingPersonalHomeRenderCache() {
+    const pending = pendingPersonalHomeCacheSave;
+    if (!pending) return;
+    cancelPendingPersonalHomeRenderCacheSave();
+    if (pending.revision !== personalHomeCacheRevision || personalHomeRuntime.cacheDirty) return;
+    savePersonalHomeRenderCache(pending.html, pending.builtAt);
+  }
+
+  function schedulePersonalHomeRenderCacheSave(html, builtAt) {
+    if (typeof html !== 'string' || !html || html.length > PERSONAL_HOME_RENDER_CACHE_MAX_HTML) return;
+    pendingPersonalHomeCacheSave = { html, builtAt, revision: personalHomeCacheRevision };
+    if (personalHomeCacheSaveHandle !== null) return;
+    if (typeof window.requestIdleCallback === 'function') {
+      personalHomeCacheSaveUsesIdle = true;
+      personalHomeCacheSaveHandle = window.requestIdleCallback(flushPendingPersonalHomeRenderCache, { timeout: 2500 });
+    } else {
+      personalHomeCacheSaveUsesIdle = false;
+      personalHomeCacheSaveHandle = setTimeout(flushPendingPersonalHomeRenderCache, 350);
+    }
+  }
+
   function markPersonalHomeRenderCacheDirty() {
+    personalHomeCacheRevision++;
+    if (personalHomeRuntime.cacheDirty) return;
     personalHomeRuntime.cacheDirty = true;
-    try {
-      const raw = localStorage.getItem(PERSONAL_HOME_RENDER_CACHE_KEY);
-      if (!raw) return;
-      const data = JSON.parse(raw);
-      if (!data || Number(data.schema) !== PERSONAL_HOME_RENDER_CACHE_SCHEMA || typeof data.html !== 'string') return;
-      data.dirty = true;
-      localStorage.setItem(PERSONAL_HOME_RENDER_CACHE_KEY, JSON.stringify(data));
-    } catch (e) {}
+    // Старое поведение читало/парсило/писало до 1,5 МБ на каждый сигнал.
+    // Маркер в отдельном ключе обновляется лишь при первом изменении.
+    try { localStorage.setItem(PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY, '1'); } catch (e) {}
   }
 
   function clearPersonalHomeRenderCache() {
-    try { localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_KEY); } catch (e) {}
+    personalHomeRuntime.builtAt = 0;
+    personalHomeRuntime.html = '';
+    personalHomeRuntime.renderToken = '';
+    personalHomeRuntime.profile = null;
+    personalHomeCacheRevision++;
+    cancelPendingPersonalHomeRenderCacheSave();
+    try {
+      localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_KEY);
+      localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY);
+    } catch (e) {}
     personalHomeRuntime.diskLoaded = true;
     personalHomeRuntime.cacheDirty = true;
   }
@@ -10492,6 +10531,7 @@
     if (token && root.dataset.rtstHomeRenderToken === token) return false;
     const brand = keepBrand ? root.querySelector('.rtst-ph-brand') : null;
     root.innerHTML = html;
+    applyPersonalHomeContinueHides(root);
     if (brand) root.appendChild(brand);
     if (token) root.dataset.rtstHomeRenderToken = token;
     root.dataset.rtstHomeRendered = '1';
@@ -10503,8 +10543,12 @@
     return true;
   }
 
+  function isPersonalHomeActive() {
+    return settings.enabled && settings.personalHome !== false && (isHomePage() || isHomeFeedPage());
+  }
+
   async function syncPersonalHome(force = false) {
-    if (!settings.enabled || settings.personalHome === false || !(isHomePage() || isHomeFeedPage())) {
+    if (!isPersonalHomeActive()) {
       removePersonalHome();
       return;
     }
@@ -10525,6 +10569,7 @@
     if (personalHomeRuntime.loading) return;
     personalHomeRuntime.loading = true;
     const seq = ++personalHomeRuntime.seq;
+    const revision = personalHomeCacheRevision;
     const hadRenderedContent = root.dataset.rtstHomeRendered === '1' || root.querySelector('.rtst-ph-card');
     if (!hadRenderedContent) {
       root.innerHTML = personalHomeBrandHtml();
@@ -10533,8 +10578,9 @@
     }
     try {
       const previousHtml = personalHomeRuntime.html;
-      const html = await buildPersonalHome();
-      if (seq !== personalHomeRuntime.seq || !(isHomePage() || isHomeFeedPage()) || settings.personalHome === false) return;
+      const { html, profile } = await buildPersonalHome();
+      if (seq !== personalHomeRuntime.seq || revision !== personalHomeCacheRevision || !isPersonalHomeActive()) return;
+      personalHomeRuntime.profile = profile;
       personalHomeRuntime.html = html;
       personalHomeRuntime.builtAt = Date.now();
       personalHomeRuntime.error = '';
@@ -10542,7 +10588,6 @@
       if (!personalHomeRuntime.renderToken || html !== previousHtml) {
         personalHomeRuntime.renderToken = `${personalHomeRuntime.builtAt}:${seq}`;
       }
-      savePersonalHomeRenderCache(html, personalHomeRuntime.builtAt);
       const currentRoot = preparePersonalHomeMount();
       if (currentRoot) {
         currentRoot.removeAttribute('aria-busy');
@@ -10552,7 +10597,11 @@
           renderPersonalHomeInto(currentRoot, html, personalHomeRuntime.renderToken, { keepBrand: !hadRenderedContent });
         }
       }
+      // Сначала показываем карточки, и только в свободное время сохраняем
+      // объёмный HTML в локальный кеш (с синхронным резервом при сворачивании).
+      schedulePersonalHomeRenderCacheSave(html, personalHomeRuntime.builtAt);
     } catch (e) {
+      if (seq !== personalHomeRuntime.seq || revision !== personalHomeCacheRevision || !isPersonalHomeActive()) return;
       personalHomeRuntime.error = String(e && e.message || e || 'ошибка');
       const currentRoot = preparePersonalHomeMount();
       if (currentRoot) {
@@ -10563,7 +10612,10 @@
         }
       }
     } finally {
-      if (seq === personalHomeRuntime.seq) personalHomeRuntime.loading = false;
+      if (seq === personalHomeRuntime.seq) {
+        personalHomeRuntime.loading = false;
+        if (revision !== personalHomeCacheRevision && isPersonalHomeActive()) void syncPersonalHome(true);
+      }
     }
   }
 
@@ -10585,8 +10637,6 @@
 
   function cleanWatchPage() {
     if (!isWatchPage()) return;
-    addHomeButtonNearSubscribe();
-    syncNativeVideoReactionButtons();
     hideWatchRecommendationsBySelector();
     hideSafeModeVideoBanner();
     hideRutubeSelfPromo();
@@ -10651,16 +10701,7 @@
       tools.dataset.rtstUi = '1';
       tools.innerHTML = `
         <button type="button" class="rtst-header-tool-btn" data-rtst-action="open-movie-modal" title="Что посмотреть?" aria-label="Что посмотреть?">${eyeQuestionIconSvg()}</button>
-        <button type="button" class="rtst-header-tool-btn" data-rtst-action="personal-home-refresh" title="Обновить персональную главную" aria-label="Обновить персональную главную">${blocksIconSvg()}</button>
         <button type="button" class="rtst-header-tool-btn" data-rtst-action="open-settings-modal" title="Настройки Рутубочиста" aria-label="Настройки Рутубочиста">${settings2IconSvg()}</button>`;
-    }
-
-    const refresh = tools.querySelector('[data-rtst-action="personal-home-refresh"]');
-    if (refresh) {
-      const onPersonalHome = Boolean(settings.personalHome !== false && (isHomePage() || isHomeFeedPage()));
-      refresh.dataset.rtstHomeReady = onPersonalHome ? '1' : '0';
-      refresh.title = onPersonalHome ? 'Обновить персональную главную' : 'Сбросить кэш рекомендаций персональной главной';
-      refresh.setAttribute('aria-label', refresh.title);
     }
 
     if (tools.parentElement !== right) right.insertBefore(tools, right.firstChild || null);
@@ -10702,7 +10743,7 @@
     link.title = 'На главную RUTUBE';
     link.setAttribute('aria-label', 'На главную RUTUBE');
     link.setAttribute('role', 'button');
-    link.innerHTML = rutubeHomeIconSvg();
+    if (!link.querySelector('svg.rtst-home-icon')) link.innerHTML = rutubeHomeIconSvg();
   }
 
   function escapeAttribute(value) { return String(value || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -10720,27 +10761,6 @@
     });
   }
 
-  function findWatchBlockTarget(el) {
-    let target = el;
-    for (let i = 0; i < 6 && target && target.parentElement; i++) {
-      const parent = target.parentElement;
-      if (!parent || parent === document.body || parent === document.documentElement) break;
-      if (isRtstUiElement(parent) || isInsidePlayer(parent) || containsVideoPlayer(parent)) break;
-      
-      const tag = parent.tagName ? parent.tagName.toLowerCase() : '';
-      if (['main', 'header', 'footer', 'nav'].includes(tag)) break;
-
-      const text = String(parent.textContent || '').trim();
-      const linkCount = parent.querySelectorAll ? parent.querySelectorAll('a[href]').length : 0;
-      const videoLinkCount = parent.querySelectorAll ? parent.querySelectorAll('a[href*="/video/"], a[href*="/shorts/"], a[href*="/plst/"]').length : 0;
-      const className = String(parent.className || '');
-      const looksLikeBlock = /recommend|related|comment|feed|list|section|block|wrapper|aside|sidebar/i.test(className);
-
-      if ((looksLikeBlock && text.length < 2600) || (videoLinkCount >= 2 && linkCount <= 30 && text.length < 3200)) { target = parent; continue; }
-      break;
-    }
-    return target;
-  }
 
   function findSmallViewTarget(el) {
     let target = el;
@@ -10944,10 +10964,8 @@
 
   function cleanRutubeChrome() {
     hideEridAds(document);
-    hideRutubeAppInstallPromos(document);
     ensurePrimaryMenu();
     markMobileTopCategoryTabs();
-    hideOnboardingInventoryPopups(document);
 
     document.querySelectorAll(
       '[class*="application-module__bottom-content"], ' +
@@ -11031,25 +11049,12 @@
       if (match) softHideChromeElement(findChromeBlockTarget(el), `блок: ${match}`);
     });
 
-    // Очистка нежелательных вкладок на главной странице (Оставляем только нужное)
-    if (isHomePage() || isHomeFeedPage()) {
-      const goodTabs = ['главная', 'фильмы', 'сериалы'];
-      document.querySelectorAll('[role="tablist"] button[role="tab"]').forEach(tab => {
-        const text = normalize(tab.textContent || '');
-        // Если текст вкладки НЕ входит в белый список — скрываем её
-        if (!goodTabs.includes(text) && text !== '') {
-          tab.style.setProperty('display', 'none', 'important');
-        }
-      });
-    }
-
-    // Раздел «Кино и сериалы»: оставляем только базовые вкладки каталога.
-    if (isMoviesSerialsPage()) {
-      const goodMovieTabs = ['главная', 'фильмы', 'сериалы'];
+    if (isHomePage() || isHomeFeedPage() || isMoviesSerialsPage()) {
+      const catalogueTabs = ['главная', 'фильмы', 'сериалы'];
       document.querySelectorAll('[role="tablist"] button[role="tab"]').forEach((tab) => {
         const text = normalize(tab.textContent || '');
-        if (!text || goodMovieTabs.includes(text)) return;
-        tab.style.setProperty('display', 'none', 'important');
+        if (!text || catalogueTabs.includes(text)) return;
+        tab.classList.add('rtst-chrome-hidden');
         tab.dataset.rtstChromeHidden = '1';
         tab.dataset.rtstReason = 'скрыто, вкладка каталога';
       });
@@ -11123,7 +11128,6 @@
       return /^\/(?:shorts|plst)\/[a-z0-9_-]+\/?$/i.test(u.pathname);
     } catch (e) { return false; }
   }
-  function isChannelLikeLink(a) { return (a.href || '').includes('/channel/') || (a.href || '').includes('/u/') || (a.href || '').includes('/feeds/'); }
 
   function findCard(startEl) {
     const hard = startEl.closest(['article', 'li', '[data-testid*="card" i]', '[data-testid*="video" i]', '[class*="VideoCard"]', '[class*="video-card"]', '[class*="Card"]', '[class*="card"]', '[class*="Tile"]', '[class*="tile"]'].join(','));
@@ -11213,10 +11217,11 @@
 
   function getBlockReason(info, options = {}) {
     if (settings.hideShorts && info.isShort && !(options && options.skipShorts)) return 'shorts';
-    if (settings.useCommunityFilter !== false && info.channelId && communityCache.channelIds.includes(String(info.channelId))) return `канал id: ${info.channelId}`;
-    const channelMatch = info.channel && containsBlocked(info.channel, allBlockedChannels());
+    const lists = options.prepared || preparedBlockedLists();
+    if (info.channelId && lists.channelIds.has(String(info.channelId))) return `канал id: ${info.channelId}`;
+    const channelMatch = info.channel && containsPreparedBlocked(info.channel, lists.channelPatterns);
     if (channelMatch) return `канал: ${channelMatch}`;
-    const wordMatch = containsBlocked(info.text, allBlockedWords());
+    const wordMatch = containsPreparedBlocked(info.text, lists.wordPatterns);
     if (wordMatch) return `слово: ${wordMatch}`;
     return '';
   }
@@ -11226,7 +11231,6 @@
     const target = findBestHideTarget(el);
     if (!target || target.closest('#rtst-panel') || isDangerousHideTarget(target)) return;
 
-    if (target.dataset.rtstHidden !== '1') hiddenCount += 1;
     target.dataset.rtstHidden = '1';
     target.dataset.rtstHideTarget = '1';
     Dom.setReason(target, reason);
@@ -11315,9 +11319,9 @@
     return headingText.includes('подписки') || headingText.includes('мои подписки');
   }
 
-  function syncInterestControlsInScope(scope) {
+  function syncInterestControlsInScope(scope, preloadedStore = null) {
     const host = scope && typeof scope.querySelectorAll === 'function' ? scope : document;
-    const store = loadVideoInterestStore();
+    const store = preloadedStore || loadVideoInterestStore();
     host.querySelectorAll('[data-rtst-action="rate-card-video"]').forEach((btn) => {
       const id = String(btn.dataset.rtstVideoId || '').trim();
       const current = id && store[id] && typeof store[id] === 'object' ? store[id] : null;
@@ -11331,10 +11335,6 @@
     const id = String(videoId || '').trim();
     const current = id ? getVideoInterest(id) : null;
     const signal = current ? Number(current.signal) || 0 : 0;
-    document.querySelectorAll('[data-rtst-action="rate-current-video"]').forEach((btn) => {
-      btn.dataset.active = Number(btn.dataset.signal) === signal ? '1' : '0';
-      btn.setAttribute('aria-pressed', btn.dataset.active === '1' ? 'true' : 'false');
-    });
     if (id) {
       document.querySelectorAll('[data-rtst-action="rate-card-video"]').forEach((btn) => {
         if (String(btn.dataset.rtstVideoId || '') !== id) return;
@@ -11429,7 +11429,7 @@
     setTimeout(syncNativeVideoReactionButtons, 360);
   }
 
-  function addVideoInterestButtons(card, info, primaryLink) {
+  function addVideoInterestButtons(card, info, primaryLink, interestStore = null) {
     if (!card || isWatchPage() || isSubscriptionsContext(card) || isRutubeNavigationElement(card)) return;
     const videoLink = (primaryLink && isVideoLikeLink(primaryLink) && extractRutubeVideoIdFromUrl(primaryLink.href || ''))
       ? primaryLink
@@ -11464,14 +11464,21 @@
       btn.dataset.rtstChannel = String((info && info.channel) || '').trim().slice(0, 120);
       btn.dataset.rtstChannelId = String((info && info.channelId) || '').trim().slice(0, 120);
     });
-    syncInterestControls(videoId);
+    // Прежде здесь вызывался syncInterestControls(videoId): для КАЖДОЙ
+    // карточки он заново обходил ВСЕ кнопки на странице. Локальная область
+    // и один загруженный store на весь проход устраняют этот квадратичный обход.
+    syncInterestControlsInScope(wrap, interestStore);
   }
 
   function addBlockChannelButton(card, channel, channelId = '') {
     if (!channel || isWatchPage() || isSubscriptionsContext(card) || isRutubeNavigationElement(card)) return;
     const existing = card.querySelector('.rtst-block-btn[data-rtst-action="block-card-channel"]');
     if (existing) {
-      existing.innerHTML = pooIconSvg(); existing.dataset.rtstChannel = channel; existing.dataset.rtstChannelId = channelId || ''; existing.title = `Скрыть канал: ${channel}`; existing.setAttribute('aria-label', `Скрыть канал: ${channel}`);
+      existing.dataset.rtstChannel = channel;
+      existing.dataset.rtstChannelId = channelId || '';
+      const title = `Скрыть канал: ${channel}`;
+      if (existing.title !== title) existing.title = title;
+      if (existing.getAttribute('aria-label') !== title) existing.setAttribute('aria-label', title);
       return;
     }
     const btn = document.createElement('button');
@@ -11518,27 +11525,45 @@
     return links.map((a) => String(a.textContent || '').trim()).filter((text) => text && normalize(text) !== videoTitle && text.length >= 2 && text.length <= 80)[0] || '';
   }
 
-  function addCurrentChannelButton() {
-    const oldBtn = document.getElementById('rtst-current-channel-btn');
-    if (oldBtn) oldBtn.remove();
+
+  const RTST_OBSERVER_HIDDEN_SELECTOR = [
+    '.rtst-hidden', '.rtst-chrome-hidden', '.rtst-view-hidden',
+    '.rtst-player-ad-hidden', '.rtst-showcase-banner-hidden',
+    '[data-rtst-hidden="1"]', '[data-rtst-chrome-hidden="1"]',
+    '[data-rtst-view-hidden="1"]', '[data-rtst-app-install-hidden="1"]'
+  ].join(',');
+  const RTST_OBSERVER_OWN_SELECTOR = [
+    '[data-rtst-ui="1"]', '#rtst-volume-overlay', '.rtst-watch-badge',
+    '#rtst-home-link', '.rtst-personal-find-btn', '.rtst-toast',
+    '.rtst-interest-controls', '#rtst-series-nav', '.rtst-series-modal',
+    '#rtst-personal-home', '#rtst-panel', '.rtst-modal-backdrop'
+  ].join(',');
+
+  function ignoreRutubeObserverNode(node) {
+    if (!node || node.nodeType !== 1) return true;
+    const tag = String(node.tagName || '').toLowerCase();
+    if (['script', 'style', 'link', 'meta', 'svg', 'path', 'use', 'symbol', 'defs', 'title'].includes(tag)) return true;
+    try {
+      if (isRtstUiElement(node) || (node.closest && node.closest(RTST_OBSERVER_OWN_SELECTOR))) return true;
+      if (node.closest && node.closest(RTST_OBSERVER_HIDDEN_SELECTOR)) return true;
+    } catch (e) {}
+    return false;
   }
 
   function mutationTouchesRutubeContent(mutations) {
     for (const mutation of mutations) {
       if (!mutation || mutation.type !== 'childList') continue;
-
-      const nodes = [...(mutation.addedNodes || []), ...(mutation.removedNodes || [])];
-      for (const node of nodes) {
-        if (!node || node.nodeType !== 1) continue;
-        if (isRtstUiElement(node)) continue;
-
-        const tag = (node.tagName || '').toLowerCase();
-        if (tag === 'script' || tag === 'style' || tag === 'link' || tag === 'meta') continue;
-
-        return true;
+      // Изменения внутри уже скрытого мусора и нашего собственного интерфейса
+      // не повод снова сканировать весь RUTUBE. Вставка новой видимой карточки
+      // за пределами этих областей по-прежнему запускает обработку.
+      if (ignoreRutubeObserverNode(mutation.target)) continue;
+      for (const node of mutation.addedNodes) {
+        if (!ignoreRutubeObserverNode(node)) return true;
+      }
+      for (const node of mutation.removedNodes) {
+        if (!ignoreRutubeObserverNode(node)) return true;
       }
     }
-
     return false;
   }
 
@@ -11554,6 +11579,7 @@
     observer = new MutationObserver((mutations) => {
       if (!settings.enabled && location.href === lastUrl) return;
       if (!mutationTouchesRutubeContent(mutations)) return;
+      queueCardMutationRoots(mutations);
       scheduleScan('mutation', 140);
     });
 
@@ -11605,7 +11631,11 @@
 
     window.addEventListener('focus', () => scheduleScan('focus', 260), true);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) scheduleScan('visible', 220);
+      if (!document.hidden) {
+        if (hiddenMutationScanPending) requestFullCardScan();
+        hiddenMutationScanPending = false;
+        scheduleScan('visible', 90);
+      }
     }, true);
   }
 
@@ -11614,16 +11644,40 @@
     autoplayGuardInstalled = true;
     const markGesture = () => { lastUserGestureAt = Date.now(); };
     document.addEventListener('pointerdown', markGesture, true); document.addEventListener('keydown', markGesture, true); document.addEventListener('touchstart', markGesture, true);
+    const markManualStart = (video) => {
+      if (video && video.tagName === 'VIDEO' && Date.now() - lastUserGestureAt < 5000) {
+        manuallyStartedVideos.set(video, autoplayContext());
+      }
+    };
+    const applyAutoplaySetting = (event) => {
+      const video = event.target;
+      if (video && video.tagName === 'VIDEO') syncVideoAutoplayAttributes(video);
+    };
+    ['loadstart', 'loadedmetadata', 'emptied'].forEach((name) => {
+      document.addEventListener(name, applyAutoplaySetting, true);
+    });
+    document.addEventListener('play', (event) => markManualStart(event.target), true);
+    document.addEventListener('ended', (event) => {
+      const video = event.target;
+      if (!video || video.tagName !== 'VIDEO') return;
+      lastVideoEndedAt = Date.now();
+      nextAutoplayBlockUntil = lastVideoEndedAt + 120000;
+      manuallyStartedVideos.delete(video);
+      syncVideoAutoplayAttributes(video);
+    }, true);
+    document.addEventListener('playing', (event) => {
+      if (shouldBlockAutoplay(event.target)) pauseAutoplay(event.target);
+    }, true);
+
     const originalPlay = HTMLMediaElement.prototype.play;
     if (!originalPlay || originalPlay.__rtstPatched) return;
     const patchedPlay = function (...args) {
-      if (settings && settings.disableAutoplay && shouldBlockAutoplay(this)) {
-        this.autoplay = false; this.removeAttribute('autoplay');
-        try { this.dataset.rtstAutoplayBlockedAt = String(Date.now()); } catch (e) {}
-        try { this.pause(); } catch (e) {}
+      if (shouldBlockAutoplay(this)) {
+        syncVideoAutoplayAttributes(this);
+        pauseAutoplay(this);
         return Promise.reject(new DOMException('Autoplay prevented by Рутубочист', 'AbortError'));
       }
-      if (Date.now() - lastUserGestureAt < 5000) this.dataset.rtstManualStarted = '1';
+      markManualStart(this);
       return originalPlay.apply(this, args);
     };
     patchedPlay.__rtstPatched = true; patchedPlay.__rtstOriginal = originalPlay; HTMLMediaElement.prototype.play = patchedPlay;
@@ -11637,14 +11691,17 @@
     return Boolean(section && normalize(section.getAttribute('aria-label') || '').includes('закрепленное видео'));
   }
 
+  function autoplayContext() {
+    return getCurrentVideoId() || location.pathname;
+  }
+
   function shouldBlockAutoplay(video) {
-    if (!video || !(video instanceof HTMLMediaElement)) return false;
-    if (!/rutube\.ru$/i.test(location.hostname) && !/rutube\.ru/i.test(location.hostname)) return false;
+    if (!settings.enabled || !settings.disableAutoplay || !video || video.tagName !== 'VIDEO' || !(video instanceof HTMLMediaElement)) return false;
 
     const now = Date.now();
     const recentUserGesture = now - lastUserGestureAt < 5000;
     if (recentUserGesture) return false;
-    if (video.dataset && video.dataset.rtstManualStarted === '1') return false;
+    if (manuallyStartedVideos.get(video) === autoplayContext()) return false;
 
     if (isPinnedChannelVideo(video)) return true;
     if (lastVideoEndedAt && now < nextAutoplayBlockUntil) return true;
@@ -11656,69 +11713,44 @@
     return false;
   }
 
-  function scanAutoplayVideos() {
-    if (!settings.disableAutoplay) return;
-    document.querySelectorAll('video').forEach((video) => {
-      video.autoplay = false;
+  function syncVideoAutoplayAttributes(video) {
+    const saved = originalAutoplayAttributes.get(video);
+    if (!settings.enabled || !settings.disableAutoplay) {
+      if (!saved) return;
+      if (!video.hasAttribute('autoplay') && saved.autoplay !== null) {
+        video.setAttribute('autoplay', saved.autoplay);
+      }
+      if (video.getAttribute('preload') === 'metadata' && saved.preload !== 'metadata') {
+        if (saved.preload === null) video.removeAttribute('preload');
+        else video.setAttribute('preload', saved.preload);
+      }
+      originalAutoplayAttributes.delete(video);
+      return;
+    }
+
+    const autoplay = video.getAttribute('autoplay');
+    const preload = video.getAttribute('preload');
+    const original = saved || { autoplay, preload };
+    if (autoplay !== null) {
+      original.autoplay = autoplay;
       video.removeAttribute('autoplay');
+    }
+    if (preload !== 'metadata') {
+      original.preload = preload;
       video.setAttribute('preload', 'metadata');
+    }
+    originalAutoplayAttributes.set(video, original);
+  }
 
-      if (!video.dataset.rtstAutoplayWatched) {
-        video.dataset.rtstAutoplayWatched = '1';
+  function pauseAutoplay(video) {
+    try { video.dataset.rtstAutoplayBlockedAt = String(Date.now()); } catch (e) {}
+    try { video.pause(); } catch (e) {}
+  }
 
-        video.addEventListener('play', () => {
-          if (Date.now() - lastUserGestureAt < 5000) {
-            video.dataset.rtstManualStarted = '1';
-          }
-        }, true);
-
-        video.addEventListener('ended', () => {
-          lastVideoEndedAt = Date.now();
-          nextAutoplayBlockUntil = lastVideoEndedAt + 120000;
-          delete video.dataset.rtstManualStarted;
-          video.dataset.rtstEnded = '1';
-          video.autoplay = false;
-          video.removeAttribute('autoplay');
-        }, true);
-
-        const resetManualFlagForNextMedia = () => {
-          video.autoplay = false;
-          video.removeAttribute('autoplay');
-        };
-
-        video.addEventListener('loadstart', resetManualFlagForNextMedia, true);
-        video.addEventListener('loadedmetadata', resetManualFlagForNextMedia, true);
-        video.addEventListener('emptied', resetManualFlagForNextMedia, true);
-
-        video.addEventListener('playing', () => {
-          const now = Date.now();
-          if (
-            settings.disableAutoplay &&
-            isPinnedChannelVideo(video) &&
-            now - lastUserGestureAt > 5000 &&
-            video.dataset.rtstManualStarted !== '1'
-          ) {
-            try { video.dataset.rtstAutoplayBlockedAt = String(Date.now()); } catch (e) {}
-            try { video.pause(); } catch (e) {}
-            return;
-          }
-          if (
-            settings.disableAutoplay &&
-            lastVideoEndedAt &&
-            now < nextAutoplayBlockUntil &&
-            now - lastUserGestureAt > 5000 &&
-            video.dataset.rtstManualStarted !== '1'
-          ) {
-            try { video.dataset.rtstAutoplayBlockedAt = String(Date.now()); } catch (e) {}
-            try { video.pause(); } catch (e) {}
-          }
-        }, true);
-      }
-
-      if (!video.paused && shouldBlockAutoplay(video)) {
-        try { video.dataset.rtstAutoplayBlockedAt = String(Date.now()); } catch (e) {}
-        try { video.pause(); } catch (e) {}
-      }
+  function scanAutoplayVideos() {
+    document.querySelectorAll('video').forEach((video) => {
+      syncVideoAutoplayAttributes(video);
+      if (!video.paused && shouldBlockAutoplay(video)) pauseAutoplay(video);
     });
   }
 
@@ -11731,8 +11763,8 @@
     installMobileVideoVolumeSwipe();
     installAutoFullscreenOnRotate();
     installViewProgressTracker();
-    loadPanelIconFromLocalCache();
 
+    document.querySelectorAll('#rtst-panel, #rtst-current-channel-btn, .rtst-popup-close-proxy').forEach((node) => node.remove());
     syncRootFlags();
     setupAutoplayGuard();
     addStyle();
@@ -11743,10 +11775,8 @@
 
     loadMovieDbFromLocalCache();
     loadCommunityCacheFromLocal();
-    setTimeout(checkGithubAvailability, 1500);
-    setTimeout(() => refreshPanelIconCacheInBackground(false), 2200);
     setTimeout(maybeUpdateMovieDbInBackground, 3500);
-    setTimeout(() => flushCommunitySignalQueue(), 5200);
+    scheduleCommunitySignalFlush(5200);
 
     scheduleScan('boot', 0);
   }
@@ -11757,7 +11787,6 @@
   installMobileVideoVolumeSwipe();
   installAutoFullscreenOnRotate();
   installViewProgressTracker();
-  loadPanelIconFromLocalCache();
   installVpnPopupSuppressor();
   installRutubeAppInstallPromoSuppressor();
   setupAutoplayGuard();
