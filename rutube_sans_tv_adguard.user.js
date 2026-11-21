@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.1
+// @version      1.6.2
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.1';
+  const UI_VERSION = '1.6.2';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -11591,7 +11591,10 @@
     if (window[KEY]) return;
     window[KEY] = true;
 
-    const notify = () => scheduleScan('route', 90);
+    const notify = () => {
+      prepareStandaloneInstallation();
+      scheduleScan('route', 90);
+    };
 
     ['pushState', 'replaceState'].forEach((method) => {
       const nativeMethod = history[method];
@@ -11754,7 +11757,32 @@
     });
   }
 
+  function prepareStandaloneInstallation() {
+    // Chrome учитывает эту подсказку при новой установке страницы как приложения.
+    // Режим уже установленного приложения хранится отдельно от страницы.
+    // Используем метаданные только главной rutube.ru, как в проверенном помощнике.
+    if (window.top !== window.self || location.hostname !== 'rutube.ru' || !isHomePage()) return;
+    const head = document.head;
+    if (!head) return;
+
+    const name = 'mobile-web-app-capable';
+    const tags = Array.from(head.querySelectorAll('meta[name]')).filter(
+      (tag) => String(tag.getAttribute('name') || '').toLowerCase() === name
+    );
+    if (!tags.length) {
+      const tag = document.createElement('meta');
+      tag.setAttribute('name', name);
+      tag.setAttribute('content', 'yes');
+      head.appendChild(tag);
+      return;
+    }
+    for (const tag of tags) {
+      if (tag.getAttribute('content') !== 'yes') tag.setAttribute('content', 'yes');
+    }
+  }
+
   function boot() {
+    prepareStandaloneInstallation();
     installRutubeThemeSync();
     installPlayOptionsAdvertStripper();
     installVpnPopupSuppressor();
