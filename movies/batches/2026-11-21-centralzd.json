@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2026-11-21-centralzd",
+  "title": "Что посмотреть от 21.11.2026",
+  "date": "2026-11-21",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_21112026_14549268",
+  "extractedAt": "2026-11-21T13:52:59.324Z",
+  "count": 10,
+  "items": [
+    {
+      "id": "ulichnyy-boec-street-fighter-2026",
+      "title": "Уличный боец",
+      "originalTitle": "Street Fighter",
+      "year": 2026,
+      "query": "Уличный боец Street Fighter 2026",
+      "genres": [
+        "боевик",
+        "фэнтези",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.2,
+          "percent": 62
+        },
+        "imdb": {
+          "value": 5.2,
+          "percent": 52
+        },
+        "rottenTomatoes": {
+          "audience": 77
+        }
+      }
+    },
+    {
+      "id": "medden-madden-2026",
+      "title": "Мэдден",
+      "originalTitle": "Madden",
+      "year": 2026,
+      "query": "Мэдден Madden 2026",
+      "genres": [
+        "биография",
+        "комедия",
+        "драма",
+        "спорт"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 5.6,
+          "votes": 2282,
+          "percent": 56
+        },
+        "rottenTomatoes": {
+          "critics": 13
+        }
+      }
+    },
+    {
+      "id": "shagi-steps-2026",
+      "title": "Шаги",
+      "originalTitle": "Steps",
+      "year": 2026,
+      "query": "Шаги Steps 2026",
+      "genres": [
+        "мультфильм",
+        "фэнтези",
+        "приключения",
+        "комедия",
+        "мюзикл",
+        "семейный"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "poslednee-ubiystvo-mistera-ripli-a-talent-for-murder-2026",
+      "title": "Последнее убийство мистера Рипли",
+      "originalTitle": "A Talent for Murder",
+      "year": 2026,
+      "query": "Последнее убийство мистера Рипли A Talent for Murder 2026",
+      "genres": [
+        "драма",
+        "биография",
+        "криминал",
+        "триллер"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.8,
+          "percent": 68
+        },
+        "rottenTomatoes": {
+          "critics": 78,
+          "audience": 73
+        }
+      }
+    },
+    {
+      "id": "mask-musk-2026",
+      "title": "Маск",
+      "originalTitle": "Musk",
+      "year": 2026,
+      "query": "Маск Musk 2026",
+      "genres": [
+        "документальный",
+        "биография"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.1,
+          "votes": 2800,
+          "percent": 71
+        },
+        "rottenTomatoes": {
+          "critics": 95,
+          "audience": 94
+        }
+      }
+    },
+    {
+      "id": "otbrosy-detka-trash-baby-2025",
+      "title": "Отбросы, детка",
+      "originalTitle": "Trash Baby",
+      "year": 2025,
+      "query": "Отбросы, детка Trash Baby 2025",
+      "genres": [
+        "драма"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.8,
+          "percent": 78
+        }
+      }
+    },
+    {
+      "id": "ohrana-zvezd-guarding-stars-2026",
+      "title": "Охрана звезд",
+      "originalTitle": "Guarding Stars",
+      "year": 2026,
+      "query": "Охрана звезд Guarding Stars 2026",
+      "genres": [
+        "мелодрама",
+        "комедия",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.5,
+          "votes": 251,
+          "percent": 65
+        },
+        "imdb": {
+          "value": 6.3,
+          "votes": 2800,
+          "percent": 63
+        }
+      }
+    },
+    {
+      "id": "nezhnyy-monstr-gentle-monster-2026",
+      "title": "Нежный монстр",
+      "originalTitle": "Gentle Monster",
+      "year": 2026,
+      "query": "Нежный монстр Gentle Monster 2026",
+      "genres": [
+        "драма",
+        "триллер"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.8,
+          "votes": 746,
+          "percent": 68
+        },
+        "rottenTomatoes": {
+          "critics": 64
+        }
+      }
+    },
+    {
+      "id": "ischeznovenie-el-deshielo-2026",
+      "title": "Исчезновение",
+      "originalTitle": "El deshielo",
+      "year": 2026,
+      "query": "Исчезновение El deshielo 2026",
+      "genres": [
+        "драма",
+        "детектив",
+        "триллер"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.7,
+          "votes": 411,
+          "percent": 67
+        },
+        "rottenTomatoes": {
+          "critics": 88
+        }
+      }
+    },
+    {
+      "id": "krasnyy-angar-hangar-rojo-2026",
+      "title": "Красный ангар",
+      "originalTitle": "Hangar Rojo",
+      "year": 2026,
+      "query": "Красный ангар Hangar Rojo 2026",
+      "genres": [
+        "драма",
+        "история",
+        "триллер"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.2,
+          "votes": 433,
+          "percent": 72
+        },
+        "rottenTomatoes": {
+          "critics": 100
+        }
+      }
+    }
+  ]
+}
