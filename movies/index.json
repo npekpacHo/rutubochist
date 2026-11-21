@@ -1,7 +1,15 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-14",
+  "updatedAt": "2026-11-21",
   "batches": [
+    {
+  "id": "2026-11-21-centralzd",
+  "title": "Что посмотреть от 21.11.2026",
+  "date": "2026-11-21",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_21112026_14549268",
+  "file": "batches/2026-11-21-centralzd.json",
+  "count": 10
+},
     {
   "id": "2026-11-14-centralzd",
   "title": "Что посмотреть от 14.11.2026",
