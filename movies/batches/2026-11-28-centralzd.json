@@ -1,0 +1,261 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2026-11-28-centralzd",
+  "title": "Что посмотреть от 28.11.2026",
+  "date": "2026-11-28",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_28112026_14572368",
+  "extractedAt": "2026-11-28T13:35:47.115Z",
+  "count": 10,
+  "items": [
+    {
+      "id": "f-ord-fjord-2026",
+      "title": "Фьорд",
+      "originalTitle": "Fjord",
+      "year": 2026,
+      "query": "Фьорд Fjord 2026",
+      "genres": [
+        "триллер",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.6,
+          "votes": 3970,
+          "percent": 76
+        },
+        "imdb": {
+          "value": 7.6,
+          "votes": 9200,
+          "percent": 76
+        },
+        "rottenTomatoes": {
+          "critics": 91,
+          "audience": 88
+        }
+      }
+    },
+    {
+      "id": "social-naya-rasplata-the-social-reckoning-2026",
+      "title": "Социальная расплата",
+      "originalTitle": "The Social Reckoning",
+      "year": 2026,
+      "query": "Социальная расплата The Social Reckoning 2026",
+      "genres": [
+        "биография",
+        "драма",
+        "триллер"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6,
+          "votes": 466,
+          "percent": 60
+        },
+        "imdb": {
+          "value": 6.7,
+          "votes": 11000,
+          "percent": 67
+        },
+        "rottenTomatoes": {
+          "critics": 54,
+          "audience": 70
+        }
+      }
+    },
+    {
+      "id": "uvidet-vse-you-can-see-everything-2026",
+      "title": "Увидеть всё",
+      "originalTitle": "You Can See Everything",
+      "year": 2026,
+      "query": "Увидеть всё You Can See Everything 2026",
+      "genres": [
+        "документальный",
+        "биография"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 8.7,
+          "votes": 6402,
+          "percent": 87
+        },
+        "imdb": {
+          "value": 9,
+          "votes": 47644,
+          "percent": 90
+        },
+        "rottenTomatoes": {
+          "critics": 97,
+          "audience": 95
+        }
+      }
+    },
+    {
+      "id": "pletenyy-muzh-wicker-2026",
+      "title": "Плетёный муж",
+      "originalTitle": "Wicker",
+      "year": 2026,
+      "query": "Плетёный муж Wicker 2026",
+      "genres": [
+        "фэнтези",
+        "мелодрама",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.7,
+          "votes": 10052,
+          "percent": 77
+        },
+        "imdb": {
+          "value": 7.4,
+          "votes": 10367,
+          "percent": 74
+        },
+        "rottenTomatoes": {
+          "critics": 94,
+          "audience": 92
+        }
+      }
+    },
+    {
+      "id": "komarinyy-kubok-the-mosquito-bowl-2026",
+      "title": "Комариный кубок",
+      "originalTitle": "The Mosquito Bowl",
+      "year": 2026,
+      "query": "Комариный кубок The Mosquito Bowl 2026",
+      "genres": [
+        "история",
+        "драма",
+        "военный",
+        "спорт"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.6,
+          "votes": 175,
+          "percent": 66
+        },
+        "imdb": {
+          "value": 6.6,
+          "votes": 742,
+          "percent": 66
+        },
+        "rottenTomatoes": {
+          "critics": 38,
+          "audience": 90
+        }
+      }
+    },
+    {
+      "id": "poslednee-iskushenie-bekki-the-last-temptation-of-becky-2026",
+      "title": "Последнее искушение Бекки",
+      "originalTitle": "The Last Temptation of Becky",
+      "year": 2026,
+      "query": "Последнее искушение Бекки The Last Temptation of Becky 2026",
+      "genres": [
+        "боевик",
+        "триллер",
+        "комедия"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 5.9,
+          "votes": 327,
+          "percent": 59
+        },
+        "rottenTomatoes": {
+          "critics": 76
+        }
+      }
+    },
+    {
+      "id": "put-voina-pacana-way-of-the-warrior-kid-2026",
+      "title": "Путь воина-пацана",
+      "originalTitle": "Way of the Warrior Kid",
+      "year": 2026,
+      "query": "Путь воина-пацана Way of the Warrior Kid 2026",
+      "genres": [
+        "боевик",
+        "драма",
+        "комедия",
+        "семейный"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.5,
+          "votes": 891,
+          "percent": 65
+        },
+        "rottenTomatoes": {
+          "critics": 22,
+          "audience": 82
+        }
+      }
+    },
+    {
+      "id": "kvazimodo-dusha-parizha-quasimodo-l-me-de-paris-2026",
+      "title": "Квазимодо, душа Парижа",
+      "originalTitle": "Quasimodo, l'âme de Paris",
+      "year": 2026,
+      "query": "Квазимодо, душа Парижа Quasimodo, l'âme de Paris 2026",
+      "genres": [
+        "драма",
+        "история",
+        "мелодрама"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "beguschiy-po-lezviyu-2099-blade-runner-2099-1-sezon-2026",
+      "title": "Бегущий по лезвию 2099",
+      "originalTitle": "Blade Runner 2099 (1 сезон)",
+      "year": 2026,
+      "query": "Бегущий по лезвию 2099 Blade Runner 2099 (1 сезон) 2026",
+      "genres": [
+        "фантастика",
+        "боевик",
+        "триллер"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 5.5,
+          "votes": 2400,
+          "percent": 55
+        },
+        "rottenTomatoes": {
+          "critics": 69,
+          "audience": 47
+        }
+      }
+    },
+    {
+      "id": "dorogusha-sweetpea-2-sezon-2024",
+      "title": "Дорогуша",
+      "originalTitle": "Sweetpea (2 сезон)",
+      "year": 2024,
+      "query": "Дорогуша Sweetpea (2 сезон) 2024",
+      "genres": [
+        "триллер",
+        "драма",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.7,
+          "votes": 25374,
+          "percent": 67
+        },
+        "imdb": {
+          "value": 7.2,
+          "votes": 24000,
+          "percent": 72
+        },
+        "rottenTomatoes": {
+          "critics": 88,
+          "audience": 63
+        }
+      }
+    }
+  ]
+}
