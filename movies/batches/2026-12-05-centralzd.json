@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2026-12-05-centralzd",
+  "title": "Что посмотреть от 05.12.2026",
+  "date": "2026-12-05",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_05122026_14595140",
+  "extractedAt": "2026-12-05T16:29:12.658Z",
+  "count": 11,
+  "items": [
+    {
+      "id": "kleyfeys-clayface-2026",
+      "title": "Клэйфейс",
+      "originalTitle": "Clayface",
+      "year": 2026,
+      "query": "Клэйфейс Clayface 2026",
+      "genres": [
+        "ужасы",
+        "фантастика",
+        "триллер"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.3,
+          "votes": 10530,
+          "percent": 73
+        },
+        "imdb": {
+          "value": 7.5,
+          "votes": 58000,
+          "percent": 75
+        },
+        "rottenTomatoes": {
+          "critics": 77,
+          "audience": 94
+        }
+      }
+    },
+    {
+      "id": "otechestvo-fatherland-2026",
+      "title": "Отечество",
+      "originalTitle": "Fatherland",
+      "year": 2026,
+      "query": "Отечество Fatherland 2026",
+      "genres": [
+        "драма",
+        "биография",
+        "история"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.4,
+          "votes": 258,
+          "percent": 74
+        },
+        "imdb": {
+          "value": 7.4,
+          "votes": 5400,
+          "percent": 74
+        },
+        "rottenTomatoes": {
+          "critics": 93,
+          "audience": 82
+        }
+      }
+    },
+    {
+      "id": "chelovek-s-meshkom-the-man-with-the-bag-2026",
+      "title": "Человек с мешком",
+      "originalTitle": "The Man with the Bag",
+      "year": 2026,
+      "query": "Человек с мешком The Man with the Bag 2026",
+      "genres": [
+        "фэнтези",
+        "боевик",
+        "комедия",
+        "семейный"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 5.9,
+          "votes": 1600,
+          "percent": 59
+        },
+        "rottenTomatoes": {
+          "critics": 23,
+          "audience": 58
+        }
+      }
+    },
+    {
+      "id": "galeristka-the-gallerist-2026",
+      "title": "Галеристка",
+      "originalTitle": "The Gallerist",
+      "year": 2026,
+      "query": "Галеристка The Gallerist 2026",
+      "genres": [
+        "триллер",
+        "комедия",
+        "криминал"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 4.5,
+          "votes": 293,
+          "percent": 45
+        },
+        "rottenTomatoes": {
+          "critics": 54
+        }
+      }
+    },
+    {
+      "id": "kit-vo-t-me-glubin-whalefall-2026",
+      "title": "Кит: Во тьме глубин",
+      "originalTitle": "Whalefall",
+      "year": 2026,
+      "query": "Кит: Во тьме глубин Whalefall 2026",
+      "genres": [
+        "триллер",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.3,
+          "votes": 2943,
+          "percent": 63
+        },
+        "imdb": {
+          "value": 6.6,
+          "votes": 12000,
+          "percent": 66
+        },
+        "rottenTomatoes": {
+          "critics": 75,
+          "audience": 80
+        }
+      }
+    },
+    {
+      "id": "barashek-shon-i-chudische-lohmatoe-shaun-the-sheep-the-beast-of-mossy-bottom-2026",
+      "title": "Барашек Шон и Чудище Лохматое",
+      "originalTitle": "Shaun the Sheep: The Beast of Mossy Bottom",
+      "year": 2026,
+      "query": "Барашек Шон и Чудище Лохматое Shaun the Sheep: The Beast of Mossy Bottom 2026",
+      "genres": [
+        "мультфильм",
+        "комедия",
+        "семейный"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 8,
+          "votes": 3923,
+          "percent": 80
+        },
+        "imdb": {
+          "value": 7.1,
+          "votes": 4400,
+          "percent": 71
+        },
+        "rottenTomatoes": {
+          "critics": 99,
+          "audience": 91
+        }
+      }
+    },
+    {
+      "id": "dolgiy-den-uhodit-v-noch-long-day-s-journey-into-night-2025",
+      "title": "Долгий день уходит в ночь",
+      "originalTitle": "Long Day's Journey Into Night",
+      "year": 2025,
+      "query": "Долгий день уходит в ночь Long Day's Journey Into Night 2025",
+      "genres": [
+        "драма"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.9,
+          "votes": 181,
+          "percent": 69
+        },
+        "rottenTomatoes": {
+          "critics": 100
+        }
+      }
+    },
+    {
+      "id": "pover-te-mne-ya-vrach-trust-me-i-m-a-doctor-2026",
+      "title": "Поверьте мне, я врач",
+      "originalTitle": "Trust Me, I'm a Doctor",
+      "year": 2026,
+      "query": "Поверьте мне, я врач Trust Me, I'm a Doctor 2026",
+      "genres": [
+        "биография",
+        "комедия",
+        "драма"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.6,
+          "votes": 203,
+          "percent": 76
+        },
+        "rottenTomatoes": {
+          "critics": 23
+        }
+      }
+    },
+    {
+      "id": "gordost-i-predubezhdenie-pride-and-prejudice-1-sezon-2026",
+      "title": "Гордость и предубеждение",
+      "originalTitle": "Pride and Prejudice (1 сезон)",
+      "year": 2026,
+      "query": "Гордость и предубеждение Pride and Prejudice (1 сезон) 2026",
+      "genres": [
+        "драма",
+        "мелодрама"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "chas-d-yavola-the-devil-s-hour-3-sezon-2022",
+      "title": "Час дьявола",
+      "originalTitle": "The Devil's Hour (3 сезон)",
+      "year": 2022,
+      "query": "Час дьявола The Devil's Hour (3 сезон) 2022",
+      "genres": [
+        "триллер",
+        "драма",
+        "детектив"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.3,
+          "votes": 10848,
+          "percent": 73
+        },
+        "imdb": {
+          "value": 7.6,
+          "votes": 35000,
+          "percent": 76
+        },
+        "rottenTomatoes": {
+          "critics": 95,
+          "audience": 88
+        }
+      }
+    },
+    {
+      "id": "vtoraya-mirovaya-voyna-v-tylu-vraga-world-war-ii-behind-enemy-lines-1-sezon-2026",
+      "title": "Вторая мировая война: в тылу врага",
+      "originalTitle": "World War II: Behind Enemy Lines (1 сезон)",
+      "year": 2026,
+      "query": "Вторая мировая война: в тылу врага World War II: Behind Enemy Lines (1 сезон) 2026",
+      "genres": [
+        "документальный",
+        "военный",
+        "история"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.4,
+          "votes": 67,
+          "percent": 74
+        }
+      }
+    }
+  ]
+}
