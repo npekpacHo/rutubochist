@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.2
+// @version      1.6.3
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.2';
+  const UI_VERSION = '1.6.3';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -316,12 +316,12 @@
   let observer = null;
   let lastUrl = location.href;
   let suspendScanUntil = 0;
-  let lastUserGestureAt = 0;
+  const PLAYER_CONTAINER_SELECTOR = '[class*="wdp-player"], [class*="video-player"], [class*="VideoPlayer"], [id*="player"], [data-testid*="player" i]';
+  const FRAME_PLAY_REQUEST = 'rtst-player-manual-start';
+  let manualPlayback = null;
   let nextAutoplayBlockUntil = 0;
-  let lastVideoEndedAt = 0;
   let autoplayGuardInstalled = false;
-  const originalAutoplayAttributes = new WeakMap();
-  const manuallyStartedVideos = new WeakMap();
+  const removedAutoplay = new WeakMap();
   let modalOpenedAt = 0; 
   let lastVideoContextId = '';
   let lastPlayOptionsVideo = null;
@@ -6905,6 +6905,7 @@
     const cleanId = String(videoId || '').trim();
     if (!cleanId || cleanId === lastVideoContextId) return;
     lastVideoContextId = cleanId;
+    currentManualPlayback();
 
     // Переход по серии внутри штатного плейлиста RUTUBE может происходить без
     // обычной перезагрузки страницы и даже до обновления location.href. Поэтому
@@ -9801,7 +9802,7 @@
 
   function isInsidePlayer(el) { 
     if (!el || isRtstUiElement(el)) return false;
-    return Boolean(el.closest('video, iframe, [class*="wdp-player"], [class*="video-player"], [class*="VideoPlayer"], [id*="player"], [data-testid*="player" i]')); 
+    return Boolean(el.closest('video, iframe, ' + PLAYER_CONTAINER_SELECTOR));
   }
 
   function isVideoPage() { return /^\/video\//.test(location.pathname); }
@@ -11592,6 +11593,7 @@
     window[KEY] = true;
 
     const notify = () => {
+      currentManualPlayback();
       prepareStandaloneInstallation();
       scheduleScan('route', 90);
     };
@@ -11642,16 +11644,119 @@
     }, true);
   }
 
+  function playbackVideoId() {
+    const id = getCurrentVideoId();
+    if (id) return id;
+    const embed = location.pathname.match(/^\/(?:play\/)?embed\/([^/]+)\/?$/i);
+    return embed && looksLikeRutubeVideoId(embed[1]) ? embed[1] : '';
+  }
+
+  function currentManualPlayback() {
+    if (!manualPlayback) return null;
+    const id = playbackVideoId();
+    if (manualPlayback.path !== location.pathname || (id && manualPlayback.id && id !== manualPlayback.id)) {
+      manualPlayback = null;
+    } else if (id) {
+      // На странице плейлиста ID может стать известен только после загрузки плеера.
+      manualPlayback.id = id;
+    }
+    return manualPlayback;
+  }
+
+  function playbackContainer(target) {
+    // У кнопки и у самого плеера бывают вложенные элементы с «player» в имени.
+    let node = target.closest(PLAYER_CONTAINER_SELECTOR);
+    while (node && !node.querySelector('video, iframe')) {
+      const parent = node.parentElement && node.parentElement.closest(PLAYER_CONTAINER_SELECTOR);
+      if (!parent) break;
+      node = parent;
+    }
+    return node;
+  }
+
+  function rememberPlayerInput(event) {
+    if (!event.isTrusted || !settings.enabled || !settings.disableAutoplay) return;
+    if (event.isPrimary === false || event.button > 0 || event.touches?.length > 1) return;
+    let target = event.target;
+    if (!target?.closest || isRtstUiElement(target)) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"], [role="slider"]')) return;
+    if (event.type === 'keydown') {
+      if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+      if (![' ', 'Enter', 'k', 'K', 'MediaPlay', 'MediaPlayPause'].includes(event.key)) return;
+      if (target === document.body || target === document.documentElement) {
+        if (event.key === 'Enter' || !(isWatchPage() || isEmbeddedRutubePlayer())) return;
+        target = document.querySelector('video');
+        if (!target) return;
+      }
+    }
+
+    const button = target.closest('button, [role="button"], a[href]');
+    const label = button && (button.getAttribute('aria-label') || button.getAttribute('title') || button.textContent.trim());
+    const playButton = /воспроиз|возобнов|смотреть|начать просмотр|продолжить|\b(?:play|replay|resume)\b/i.test(label || '') ||
+      target.closest('[data-testid="play"], [data-testid="play-button"], [class*="big-play-button"]');
+    if (button && !playButton && (label || button.tagName === 'A')) return;
+    let root = playbackContainer(target);
+    if (!root && target.tagName === 'VIDEO') root = target;
+    if (!root && !(playButton && (isWatchPage() || isEmbeddedRutubePlayer()))) return;
+
+    // На телефоне поток и даже сам <video> могут появиться спустя несколько секунд после тапа.
+    const active = currentManualPlayback();
+    const pressing = event.type === 'pointerdown' || event.type === 'touchstart';
+    if (active && active.root === root && !active.pressing) return;
+    manualPlayback = { root, path: location.pathname, id: playbackVideoId(), pressing };
+  }
+
+  function matchesManualPlayer(el) {
+    const active = currentManualPlayback();
+    if (!active) return false;
+    if (active.root?.contains(el)) return true;
+    if (!(isWatchPage() || isEmbeddedRutubePlayer())) return false;
+    if (active.root?.isConnected) {
+      // В некоторых шаблонах обложка остаётся рядом с новым <video>.
+      const wrapper = active.root.parentElement;
+      if (!wrapper || wrapper.matches('html, body, main') || !wrapper.contains(el) ||
+          active.root.querySelector('video, iframe') || wrapper.querySelectorAll('video, iframe').length !== 1) return false;
+      active.root = wrapper;
+      return true;
+    }
+    // Если сайт заменил обложку вместе с контейнером, продолжаем только в единственном плеере.
+    const players = document.querySelectorAll(el.tagName === 'IFRAME' ? 'iframe[src*="/embed/"]' : 'video');
+    if (players.length !== 1 || players[0] !== el) return false;
+    active.root = playbackContainer(el) || el;
+    return true;
+  }
+
+  function acceptsManualPlayback(video) {
+    if (matchesManualPlayer(video)) return true;
+    // При создании iframe по тапу событие остаётся во внешнем документе.
+    const frame = window.frameElement;
+    if (frame?.tagName !== 'IFRAME') return false;
+    const id = playbackVideoId();
+    if (!id || document.querySelector('video') !== video) return false;
+    const request = new CustomEvent(FRAME_PLAY_REQUEST, { bubbles: true, cancelable: true, detail: id });
+    if (frame.dispatchEvent(request)) return false;
+    manualPlayback = { root: playbackContainer(video) || video, path: location.pathname, id, pressing: false };
+    return true;
+  }
+
   function setupAutoplayGuard() {
     if (autoplayGuardInstalled) return;
     autoplayGuardInstalled = true;
-    const markGesture = () => { lastUserGestureAt = Date.now(); };
-    document.addEventListener('pointerdown', markGesture, true); document.addEventListener('keydown', markGesture, true); document.addEventListener('touchstart', markGesture, true);
-    const markManualStart = (video) => {
-      if (video && video.tagName === 'VIDEO' && Date.now() - lastUserGestureAt < 5000) {
-        manuallyStartedVideos.set(video, autoplayContext());
+    const capture = { capture: true, passive: true };
+    for (const name of ['pointerdown', 'touchstart', 'click', 'keydown']) {
+      document.addEventListener(name, rememberPlayerInput, capture);
+    }
+    const cancelPress = () => { if (manualPlayback?.pressing) manualPlayback = null; };
+    for (const name of ['pointercancel', 'touchcancel', 'dragstart']) {
+      document.addEventListener(name, cancelPress, capture);
+    }
+    document.addEventListener(FRAME_PLAY_REQUEST, (event) => {
+      if (event.target?.tagName !== 'IFRAME' || !settings.enabled || !settings.disableAutoplay) return;
+      if (event.detail && currentManualPlayback()?.id === event.detail && matchesManualPlayer(event.target)) {
+        event.preventDefault();
+        manualPlayback = null;
       }
-    };
+    }, true);
     const applyAutoplaySetting = (event) => {
       const video = event.target;
       if (video && video.tagName === 'VIDEO') syncVideoAutoplayAttributes(video);
@@ -11659,13 +11764,11 @@
     ['loadstart', 'loadedmetadata', 'emptied'].forEach((name) => {
       document.addEventListener(name, applyAutoplaySetting, true);
     });
-    document.addEventListener('play', (event) => markManualStart(event.target), true);
     document.addEventListener('ended', (event) => {
       const video = event.target;
       if (!video || video.tagName !== 'VIDEO') return;
-      lastVideoEndedAt = Date.now();
-      nextAutoplayBlockUntil = lastVideoEndedAt + 120000;
-      manuallyStartedVideos.delete(video);
+      if (matchesManualPlayer(video)) manualPlayback = null;
+      nextAutoplayBlockUntil = Date.now() + 120000;
       syncVideoAutoplayAttributes(video);
     }, true);
     document.addEventListener('playing', (event) => {
@@ -11678,9 +11781,8 @@
       if (shouldBlockAutoplay(this)) {
         syncVideoAutoplayAttributes(this);
         pauseAutoplay(this);
-        return Promise.reject(new DOMException('Autoplay prevented by Рутубочист', 'AbortError'));
+        return Promise.reject(new DOMException('Автовоспроизведение отключено в Рутубочисте', 'NotAllowedError'));
       }
-      markManualStart(this);
       return originalPlay.apply(this, args);
     };
     patchedPlay.__rtstPatched = true; patchedPlay.__rtstOriginal = originalPlay; HTMLMediaElement.prototype.play = patchedPlay;
@@ -11694,63 +11796,37 @@
     return Boolean(section && normalize(section.getAttribute('aria-label') || '').includes('закрепленное видео'));
   }
 
-  function autoplayContext() {
-    return getCurrentVideoId() || location.pathname;
-  }
-
   function shouldBlockAutoplay(video) {
     if (!settings.enabled || !settings.disableAutoplay || !video || video.tagName !== 'VIDEO' || !(video instanceof HTMLMediaElement)) return false;
-
-    const now = Date.now();
-    const recentUserGesture = now - lastUserGestureAt < 5000;
-    if (recentUserGesture) return false;
-    if (manuallyStartedVideos.get(video) === autoplayContext()) return false;
-
-    if (isPinnedChannelVideo(video)) return true;
-    if (lastVideoEndedAt && now < nextAutoplayBlockUntil) return true;
-
-    // На странице просмотра RUTUBE часто стартует видео программно. Если пользователь
-    // не касался плеера/клавиатуры, считаем это автовоспроизведением и гасим.
-    if (isVideoPage() || isEmbeddedRutubePlayer()) return true;
-
-    return false;
+    if (acceptsManualPlayback(video)) {
+      manualPlayback.pressing = false;
+      return false;
+    }
+    return isPinnedChannelVideo(video) || Date.now() < nextAutoplayBlockUntil || isWatchPage() || isEmbeddedRutubePlayer();
   }
 
   function syncVideoAutoplayAttributes(video) {
-    const saved = originalAutoplayAttributes.get(video);
-    if (!settings.enabled || !settings.disableAutoplay) {
-      if (!saved) return;
-      if (!video.hasAttribute('autoplay') && saved.autoplay !== null) {
-        video.setAttribute('autoplay', saved.autoplay);
-      }
-      if (video.getAttribute('preload') === 'metadata' && saved.preload !== 'metadata') {
-        if (saved.preload === null) video.removeAttribute('preload');
-        else video.setAttribute('preload', saved.preload);
-      }
-      originalAutoplayAttributes.delete(video);
+    const enabled = settings.enabled && settings.disableAutoplay;
+    if (!enabled || acceptsManualPlayback(video)) {
+      if (removedAutoplay.has(video) && !video.hasAttribute('autoplay')) video.setAttribute('autoplay', removedAutoplay.get(video));
+      removedAutoplay.delete(video);
       return;
     }
 
     const autoplay = video.getAttribute('autoplay');
-    const preload = video.getAttribute('preload');
-    const original = saved || { autoplay, preload };
     if (autoplay !== null) {
-      original.autoplay = autoplay;
+      removedAutoplay.set(video, autoplay);
       video.removeAttribute('autoplay');
     }
-    if (preload !== 'metadata') {
-      original.preload = preload;
-      video.setAttribute('preload', 'metadata');
-    }
-    originalAutoplayAttributes.set(video, original);
   }
 
   function pauseAutoplay(video) {
     try { video.dataset.rtstAutoplayBlockedAt = String(Date.now()); } catch (e) {}
-    try { video.pause(); } catch (e) {}
+    try { if (!video.paused) video.pause(); } catch (e) {}
   }
 
   function scanAutoplayVideos() {
+    if (!settings.enabled || !settings.disableAutoplay) manualPlayback = null;
     document.querySelectorAll('video').forEach((video) => {
       syncVideoAutoplayAttributes(video);
       if (!video.paused && shouldBlockAutoplay(video)) pauseAutoplay(video);
