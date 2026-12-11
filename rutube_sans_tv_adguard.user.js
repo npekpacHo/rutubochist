@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.3
+// @version      1.6.4
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.3';
+  const UI_VERSION = '1.6.4';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -403,7 +403,7 @@
   const PERSONAL_HOME_EMPTY_HTML = '<div class="rtst-ph-empty">Пока недостаточно данных для персональной ленты. Несколько просмотров и оценок это исправят.</div>';
   const personalHomeContinueHiddenInMemory = new Set();
   const personalHomeRuntime = {
-    seq: 0, loading: false, builtAt: 0, html: '', mount: null, error: '', profile: null, renderToken: '',
+    seq: 0, loading: false, builtAt: 0, html: '', root: null, mount: null, error: '', profile: null, renderToken: '',
     diskLoaded: false, cacheDirty: false
   };
 
@@ -3048,6 +3048,7 @@
   }
 
   function addStyle() {
+    if (document.getElementById('rtst-style')) return;
     const css = `
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__right,
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__side,
@@ -3332,9 +3333,10 @@
       .rtst-interest-btn[data-signal="-1"][data-active="1"] { background: transparent !important; border: 0 !important; color: #ffc9c4 !important; }
 
       /* --- ПЕРСОНАЛЬНАЯ ГЛАВНАЯ --- */
-      html[data-rtst-personal-home="1"] .rtst-native-home-hidden,
-      html[data-rtst-personal-home="1"] main > :not(#rtst-personal-home),
-      html[data-rtst-personal-home="1"] [role="main"] > :not(#rtst-personal-home) { display: none !important; }
+      html[data-rtst-personal-home="1"] [data-rtst-home-mount="1"] > :not(#rtst-personal-home),
+      html[data-rtst-home-starting="1"][data-rtst-personal-home="1"] :is(main, [role="main"]) > :not(#rtst-personal-home) {
+        display: none !important;
+      }
       #rtst-personal-home {
         position: relative !important; display: block !important; width: 100% !important; max-width: none !important; margin: 0 !important;
         padding: 14px clamp(8px, 1.2vw, 24px) 42px !important; box-sizing: border-box !important; color: var(--rt-text-primary, #f4fff7) !important;
@@ -3354,6 +3356,10 @@
       .rtst-header-tool-btn:active { transform: scale(.92) !important; }
       .rtst-header-tool-btn svg { width: 24px !important; height: 24px !important; display: block !important; pointer-events: none !important; }
       @media (max-width: 680px) {
+        /* Резервируем место двух кнопок, пока RUTUBE собирает шапку. */
+        html[data-rtst-personal-home="1"] .wdp-header-right-module__wrapper:not(:has(> #rtst-header-tools))::before {
+          content: ""; flex: 0 0 64px; height: 32px;
+        }
         .rtst-header-tools { gap: 0 !important; margin: 0 !important; }
         .rtst-header-tool-btn { width: 32px !important; height: 32px !important; min-width: 32px !important; min-height: 32px !important; }
         .rtst-header-tool-btn svg { width: 21px !important; height: 21px !important; }
@@ -3389,12 +3395,18 @@
       #rtst-personal-home .rtst-ph-empty, #rtst-personal-home .rtst-ph-loading { padding: 18px 4px !important; color: rgba(244,255,247,.62) !important; font: 12px/1.4 Arial, sans-serif !important; }
       #rtst-personal-home .rtst-ph-loading.rtst-ph-brand {
         display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important;
-        width: 100% !important; min-height: calc(100dvh - 96px) !important; padding: 24px 12px !important; box-sizing: border-box !important;
+        width: 100% !important; min-height: calc(100vh - 96px) !important; min-height: calc(100svh - 96px) !important;
+        padding: 24px 12px !important; box-sizing: border-box !important;
         text-align: center !important;
       }
       #rtst-personal-home .rtst-ph-loading.rtst-ph-brand.rtst-ph-brand-overlay {
-        position: absolute !important; inset: 0 !important; z-index: 50 !important;
-        min-height: calc(100dvh - 96px) !important; background: var(--rtst-ui-bg) !important;
+        position: absolute !important; left: 0 !important;
+      }
+      #rtst-personal-home:has(> .rtst-ph-brand-overlay) {
+        min-height: calc(100svh - 56px) !important; max-height: 100svh !important; overflow: hidden !important;
+      }
+      #rtst-personal-home .rtst-ph-brand-overlay ~ .rtst-ph-section {
+        visibility: hidden !important;
       }
       #rtst-personal-home .rtst-ph-brand-title {
         color: var(--rtst-ui-text) !important; font: 900 clamp(28px, 5vw, 46px)/1 Arial, sans-serif !important;
@@ -10328,32 +10340,29 @@
   function preparePersonalHomeMount() {
     const mount = findPersonalHomeMount();
     if (!mount) return null;
-    let root = document.getElementById('rtst-personal-home');
+    let root = personalHomeRuntime.root || document.getElementById('rtst-personal-home');
     if (!root) {
       root = document.createElement('div');
       root.id = 'rtst-personal-home';
       root.dataset.rtstUi = '1';
     }
+    // RUTUBE может заменить весь main при инициализации мобильной страницы.
+    // Переносим готовую ленту вместе с уже загруженными изображениями.
+    if (personalHomeRuntime.mount !== mount) {
+      personalHomeRuntime.mount?.removeAttribute('data-rtst-home-mount');
+      personalHomeRuntime.mount = mount;
+    }
+    personalHomeRuntime.root = root;
+    if (mount.dataset.rtstHomeMount !== '1') mount.dataset.rtstHomeMount = '1';
     if (root.parentElement !== mount) mount.insertBefore(root, mount.firstChild || null);
-    Array.from(mount.children).forEach((child) => {
-      if (child === root) return;
-      child.classList.add('rtst-native-home-hidden');
-      child.dataset.rtstNativeHomeHidden = '1';
-    });
-    personalHomeRuntime.mount = mount;
     return root;
   }
 
   function removePersonalHome() {
-    const root = document.getElementById('rtst-personal-home');
-    const mount = personalHomeRuntime.mount || (root && root.parentElement);
-    if (!mount && !root) return;
-    const scope = mount || document;
-    scope.querySelectorAll('[data-rtst-native-home-hidden="1"]').forEach((el) => {
-      el.classList.remove('rtst-native-home-hidden');
-      el.removeAttribute('data-rtst-native-home-hidden');
-    });
-    if (root) root.remove();
+    finishHomeStartup();
+    personalHomeRuntime.mount?.removeAttribute('data-rtst-home-mount');
+    personalHomeRuntime.root?.remove();
+    personalHomeRuntime.root = null;
     personalHomeRuntime.mount = null;
   }
 
@@ -10490,62 +10499,165 @@
 
   function keepPersonalHomeBrandUntilFirstCard(root, brand) {
     if (!root || !brand) return;
-    const firstCard = root.querySelector('.rtst-ph-card');
-    if (!firstCard) {
+    const img = root.querySelector('.rtst-ph-card')?.querySelector('.rtst-ph-thumb')?.querySelector('img');
+    if (!img || (img.complete && img.naturalWidth > 0)) {
       brand.remove();
       return;
     }
 
     brand.classList.add('rtst-ph-brand-overlay');
-    let done = false;
-    const reveal = () => {
-      if (done) return;
-      done = true;
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (brand.isConnected) brand.remove();
-      }));
-    };
+    // Недоступное превью не должно задерживать доступ к готовой ленте.
+    const deadline = setTimeout(reveal, 700);
+    function reveal() {
+      clearTimeout(deadline);
+      img.removeEventListener('load', reveal);
+      img.removeEventListener('error', reveal);
+      brand.remove();
+    }
+    img.addEventListener('load', reveal);
+    img.addEventListener('error', reveal);
+    img.loading = 'eager';
+  }
 
-    const img = firstCard.querySelector('.rtst-ph-thumb img');
-    if (!img) {
-      reveal();
+  function updatePersonalHomeCard(card, next) {
+    if (!card) return next;
+    const thumb = card.querySelector('.rtst-ph-thumb');
+    const nextThumb = next.querySelector('.rtst-ph-thumb');
+    const link = card.querySelector('.rtst-ph-card-main');
+    const body = card.querySelector('.rtst-ph-card-body');
+    const actions = card.querySelector('.rtst-ph-card-actions');
+    if (!thumb || !nextThumb || !link || !body || !actions) return next;
+    const img = thumb.querySelector('img');
+    const nextImg = nextThumb.querySelector('img');
+    if (img?.getAttribute('src') !== nextImg?.getAttribute('src')) return next;
+    if (img && img.dataset.rtstThumbFallbacks !== nextImg.dataset.rtstThumbFallbacks) {
+      img.dataset.rtstThumbFallbacks = nextImg.dataset.rtstThumbFallbacks;
+      img.removeAttribute('data-rtst-thumb-index');
+    }
+
+    // Счётчик просмотров и прогресс меняются чаще, чем сама обложка.
+    // Оставляем загруженное изображение на месте, включая его обработчик ошибок.
+    if (thumb.textContent !== nextThumb.textContent) {
+      for (const badge of thumb.querySelectorAll('.rtst-ph-progress, .rtst-ph-duration')) badge.remove();
+      for (const badge of nextThumb.querySelectorAll('.rtst-ph-progress, .rtst-ph-duration')) thumb.appendChild(badge);
+    }
+    const href = next.querySelector('.rtst-ph-card-main').getAttribute('href');
+    if (link.getAttribute('href') !== href) link.setAttribute('href', href);
+    const nextBody = next.querySelector('.rtst-ph-card-body');
+    if (!body.isEqualNode(nextBody)) body.replaceWith(nextBody);
+    const nextActions = next.querySelector('.rtst-ph-card-actions');
+    if (!actions.isEqualNode(nextActions)) actions.replaceWith(nextActions);
+    return card;
+  }
+
+  function refreshPersonalHomeMarkup(root, html) {
+    // В template новые картинки ещё не запрашиваются. Сопоставляем карточки
+    // внутри своей секции, поскольку один ролик может быть в обеих.
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const sections = [...template.content.querySelectorAll('[data-rtst-home-section]')];
+    if (!sections.length) {
+      root.replaceChildren(template.content);
       return;
     }
-    if (img.complete && img.naturalWidth > 0) {
-      reveal();
-      return;
+    syncInterestControlsInScope(template.content);
+    const existing = new Map([...root.children].map(section => [section.dataset.rtstHomeSection, section]));
+    for (const [position, section] of sections.entries()) {
+      const key = section.dataset.rtstHomeSection;
+      const old = existing.get(key);
+      const grid = old?.querySelector('.rtst-ph-grid');
+      if (grid) {
+        const cards = new Map([...grid.children].map(card => [card.dataset.rtstVideoId, card]));
+        const fresh = section.querySelectorAll('.rtst-ph-card');
+        fresh.forEach((next, index) => {
+          const id = next.dataset.rtstVideoId;
+          const card = updatePersonalHomeCard(cards.get(id), next);
+          if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+          if (cards.get(id) === card) cards.delete(id);
+        });
+        for (const removed of cards.values()) removed.remove();
+        existing.delete(key);
+      }
+      const current = grid ? old : section;
+      if (root.children[position] !== current) root.insertBefore(current, root.children[position] || null);
     }
-
-    img.addEventListener('load', reveal, { once: true });
-    img.addEventListener('error', () => {
-      queueMicrotask(() => {
-        // bindRtstThumbnailFallbacks оставляет тот же img, пока есть запасной URL.
-        // Если все варианты исчерпаны, img заменяется плейсхолдером: карточка уже готова к показу.
-        if (!img.isConnected) reveal();
-      });
-    });
+    for (const removed of existing.values()) removed.remove();
   }
 
   function renderPersonalHomeInto(root, html, renderToken, { keepBrand = false } = {}) {
     if (!root || !html) return false;
     const token = String(renderToken || '');
-    if (token && root.dataset.rtstHomeRenderToken === token) return false;
+    if (token && root.dataset.rtstHomeRenderToken === token && root.firstElementChild) return false;
     const brand = keepBrand ? root.querySelector('.rtst-ph-brand') : null;
-    root.innerHTML = html;
+    if (root.querySelector('.rtst-ph-card')) {
+      refreshPersonalHomeMarkup(root, html);
+    } else {
+      root.innerHTML = html;
+      syncInterestControlsInScope(root);
+    }
     applyPersonalHomeContinueHides(root);
-    if (brand) root.appendChild(brand);
+    if (brand) root.insertBefore(brand, root.firstChild);
     if (token) root.dataset.rtstHomeRenderToken = token;
     root.dataset.rtstHomeRendered = '1';
     bindRtstThumbnailFallbacks(root);
-    // Один проход по кнопкам вместо отдельного полного document.querySelectorAll для каждой карточки.
-    // На мобильном это заметно дешевле при 20–30 рекомендациях.
-    syncInterestControlsInScope(root);
     if (brand) keepPersonalHomeBrandUntilFirstCard(root, brand);
     return true;
   }
 
   function isPersonalHomeActive() {
-    return settings.enabled && settings.personalHome !== false && (isHomePage() || isHomeFeedPage());
+    return settings.enabled && settings.personalHome !== false && (isHomePage() || isHomeFeedPage()) && !isEmbeddedRutubePlayer();
+  }
+
+  let homeStartupTimer = null;
+
+  function finishHomeStartup() {
+    if (homeStartupTimer === null) return;
+    clearTimeout(homeStartupTimer);
+    homeStartupTimer = null;
+    document.documentElement?.removeAttribute('data-rtst-home-starting');
+  }
+
+  function prepareHomeStyles() {
+    if (!(isHomePage() || isHomeFeedPage()) || isEmbeddedRutubePlayer()) return;
+    if (!document.documentElement) {
+      if (typeof MutationObserver !== 'function') return;
+      const onRoot = new MutationObserver(() => {
+        if (!document.documentElement) return;
+        onRoot.disconnect();
+        syncRutubeTheme();
+        prepareHomeStyles();
+      });
+      onRoot.observe(document, { childList: true });
+      return;
+    }
+
+    // Убираем штатные баннеры и ленту до первого показа страницы.
+    // Саму разметку RUTUBE во время разбора документа не меняем.
+    syncRootFlags();
+    addStyle();
+    if (isPersonalHomeActive() && document.readyState === 'loading') {
+      document.documentElement.dataset.rtstHomeStarting = '1';
+      // На медленном соединении сторонний скрипт может надолго задержать
+      // DOMContentLoaded. Если main уже есть, запускаем интерфейс ровно один раз.
+      homeStartupTimer = setTimeout(() => {
+        if (!document.body || !isPersonalHomeActive() || !findPersonalHomeMount()) {
+          finishHomeStartup();
+          return;
+        }
+        document.removeEventListener('DOMContentLoaded', boot);
+        boot();
+      }, 1800);
+    }
+  }
+
+  function restoreHomeLayout() {
+    if (!isPersonalHomeActive()) return;
+    if (!document.getElementById('rtst-header-tools')) syncPersonalHomeHeaderTools();
+    if (personalHomeRuntime.root?.isConnected && personalHomeRuntime.root.firstElementChild &&
+        personalHomeRuntime.mount?.dataset.rtstHomeMount === '1') return;
+    if (!findPersonalHomeMount()) return;
+    if (settings.cleanRutubeChrome || settings.hideSideMenuPolitics) markMobileTopCategoryTabs();
+    void syncPersonalHome();
   }
 
   async function syncPersonalHome(force = false) {
@@ -10567,16 +10679,13 @@
         && Date.now() - personalHomeRuntime.builtAt < PERSONAL_HOME_REFRESH_MS;
       if (!force && cacheFresh) return;
     }
+    if (!root.firstElementChild) root.innerHTML = personalHomeBrandHtml();
     if (personalHomeRuntime.loading) return;
     personalHomeRuntime.loading = true;
     const seq = ++personalHomeRuntime.seq;
     const revision = personalHomeCacheRevision;
     const hadRenderedContent = root.dataset.rtstHomeRendered === '1' || root.querySelector('.rtst-ph-card');
-    if (!hadRenderedContent) {
-      root.innerHTML = personalHomeBrandHtml();
-    } else {
-      root.setAttribute('aria-busy', 'true');
-    }
+    root.setAttribute('aria-busy', 'true');
     try {
       const previousHtml = personalHomeRuntime.html;
       const { html, profile } = await buildPersonalHome();
@@ -10940,13 +11049,10 @@
   function markMobileTopCategoryTabs() {
     // RUTUBE оборачивает верхний tablist в отдельный контейнер. Помечаем именно
     // его, но скрываем CSS-ом только в mobile-контексте. Это сохраняет вкладки на ПК.
-    document.querySelectorAll('[data-rtst-mobile-top-tabs="1"]').forEach((el) => {
-      el.removeAttribute('data-rtst-mobile-top-tabs');
-    });
-
-    if (!(isHomePage() || isHomeFeedPage() || isMoviesSerialsPage())) return;
-
-    document.querySelectorAll('[role="tablist"]').forEach((tablist) => {
+    const previous = new Set(document.querySelectorAll('[data-rtst-mobile-top-tabs="1"]'));
+    const tabs = isHomePage() || isHomeFeedPage() || isMoviesSerialsPage()
+      ? document.querySelectorAll('[role="tablist"]') : [];
+    tabs.forEach((tablist) => {
       if (!tablist || isRtstUiElement(tablist)) return;
 
       const labels = Array.from(tablist.querySelectorAll('button[role="tab"]'))
@@ -10956,11 +11062,14 @@
       if (!['главная', 'фильмы', 'сериалы'].every((label) => labels.includes(label))) return;
 
       const parent = tablist.parentElement;
-      const target = parent && parent !== document.body && parent !== document.documentElement
+      const target = parent && parent !== document.body && parent !== document.documentElement &&
+        !parent.matches('main, [role="main"], [class*="application-module__main" i], [data-rtst-home-mount]') &&
+        !parent.querySelector('main, [role="main"], #rtst-personal-home')
         ? parent
         : tablist;
-      target.setAttribute('data-rtst-mobile-top-tabs', '1');
+      if (!previous.delete(target)) target.setAttribute('data-rtst-mobile-top-tabs', '1');
     });
+    for (const obsolete of previous) obsolete.removeAttribute('data-rtst-mobile-top-tabs');
   }
 
   function cleanRutubeChrome() {
@@ -11579,6 +11688,9 @@
 
     observer = new MutationObserver((mutations) => {
       if (!settings.enabled && location.href === lastUrl) return;
+      // Если React заменил контейнер, возвращаем ленту до отрисовки кадра.
+      // Полный обход страницы по-прежнему выполняется с задержкой.
+      restoreHomeLayout();
       if (!mutationTouchesRutubeContent(mutations)) return;
       queueCardMutationRoots(mutations);
       scheduleScan('mutation', 140);
@@ -11595,6 +11707,10 @@
     const notify = () => {
       currentManualPlayback();
       prepareStandaloneInstallation();
+      if (!isPersonalHomeActive() && (personalHomeRuntime.root || homeStartupTimer !== null)) {
+        removePersonalHome();
+        syncRootFlags();
+      }
       scheduleScan('route', 90);
     };
 
@@ -11858,6 +11974,7 @@
   }
 
   function boot() {
+    finishHomeStartup();
     prepareStandaloneInstallation();
     installRutubeThemeSync();
     installPlayOptionsAdvertStripper();
@@ -11877,8 +11994,9 @@
     installDomObserver();
     try { lastVideoContextId = getCurrentVideoId() || lastVideoContextId; } catch (e) {}
 
-    loadMovieDbFromLocalCache();
     loadCommunityCacheFromLocal();
+    restoreHomeLayout();
+    loadMovieDbFromLocalCache();
     setTimeout(maybeUpdateMovieDbInBackground, 3500);
     scheduleCommunitySignalFlush(5200);
 
@@ -11886,6 +12004,7 @@
   }
 
   installRutubeThemeSync();
+  prepareHomeStyles();
   installPlayOptionsAdvertStripper();
   installRutubeContextMenuUnlocker();
   installMobileVideoVolumeSwipe();
