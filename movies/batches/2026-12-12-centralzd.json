@@ -1,0 +1,295 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2026-12-12-centralzd",
+  "title": "Что посмотреть от 12.12.2026",
+  "date": "2026-12-12",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_12122026_14618144",
+  "extractedAt": "2026-12-12T12:08:07.100Z",
+  "count": 14,
+  "items": [
+    {
+      "id": "digger-digger-2026",
+      "title": "Диггер",
+      "originalTitle": "Digger",
+      "year": 2026,
+      "query": "Диггер Digger 2026",
+      "genres": [
+        "драма",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.4,
+          "votes": 3626,
+          "percent": 74
+        },
+        "imdb": {
+          "value": 7.5,
+          "votes": 50000,
+          "percent": 75
+        },
+        "rottenTomatoes": {
+          "critics": 52,
+          "audience": 77
+        }
+      }
+    },
+    {
+      "id": "ved-min-les-wildwood-2026",
+      "title": "Ведьмин лес",
+      "originalTitle": "Wildwood",
+      "year": 2026,
+      "query": "Ведьмин лес Wildwood 2026",
+      "genres": [
+        "мультфильм",
+        "фэнтези",
+        "приключения"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 8.3,
+          "votes": 3086,
+          "percent": 83
+        },
+        "imdb": {
+          "value": 8.5,
+          "votes": 39000,
+          "percent": 85
+        },
+        "rottenTomatoes": {
+          "critics": 100
+        }
+      }
+    },
+    {
+      "id": "kak-ograbit-bank-how-to-rob-a-bank-2026",
+      "title": "Как ограбить банк",
+      "originalTitle": "How to Rob a Bank",
+      "year": 2026,
+      "query": "Как ограбить банк How to Rob a Bank 2026",
+      "genres": [
+        "боевик",
+        "комедия",
+        "криминал",
+        "триллер"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.1,
+          "votes": 657,
+          "percent": 61
+        },
+        "imdb": {
+          "value": 6.3,
+          "votes": 7800,
+          "percent": 63
+        },
+        "rottenTomatoes": {
+          "critics": 42,
+          "audience": 80
+        }
+      }
+    },
+    {
+      "id": "klara-i-solnce-klara-and-the-sun-2026",
+      "title": "Клара и солнце",
+      "originalTitle": "Klara and the Sun",
+      "year": 2026,
+      "query": "Клара и солнце Klara and the Sun 2026",
+      "genres": [
+        "фантастика",
+        "драма",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.1,
+          "votes": 897,
+          "percent": 61
+        },
+        "imdb": {
+          "value": 6.3,
+          "votes": 4100,
+          "percent": 63
+        },
+        "rottenTomatoes": {
+          "critics": 25,
+          "audience": 75
+        }
+      }
+    },
+    {
+      "id": "den-naperekosyak-bad-day-2026",
+      "title": "День наперекосяк",
+      "originalTitle": "Bad Day",
+      "year": 2026,
+      "query": "День наперекосяк Bad Day 2026",
+      "genres": [
+        "боевик",
+        "комедия"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "maleyshee-prikosnovenie-the-slightest-touch-2026",
+      "title": "Малейшее прикосновение",
+      "originalTitle": "The Slightest Touch",
+      "year": 2026,
+      "query": "Малейшее прикосновение The Slightest Touch 2026",
+      "genres": [
+        "документальный",
+        "биография"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.9,
+          "votes": 452,
+          "percent": 79
+        }
+      }
+    },
+    {
+      "id": "zavodchica-breeder-2026",
+      "title": "Заводчица",
+      "originalTitle": "Breeder",
+      "year": 2026,
+      "query": "Заводчица Breeder 2026",
+      "genres": [
+        "ужасы",
+        "триллер",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 5.9,
+          "votes": 1065,
+          "percent": 59
+        },
+        "imdb": {
+          "value": 6.1,
+          "votes": 5900,
+          "percent": 61
+        },
+        "rottenTomatoes": {
+          "critics": 90,
+          "audience": 70
+        }
+      }
+    },
+    {
+      "id": "krasnyy-sneg-punaista-lunta-red-snow-2026",
+      "title": "Красный снег",
+      "originalTitle": "Punaista lunta (Red Snow)",
+      "year": 2026,
+      "query": "Красный снег Punaista lunta (Red Snow) 2026",
+      "genres": [
+        "ужасы",
+        "комедия"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6,
+          "votes": 156,
+          "percent": 60
+        }
+      }
+    },
+    {
+      "id": "ot-chuzhogo-imeni-en-nombre-de-otro-proxies-2026",
+      "title": "От чужого имени",
+      "originalTitle": "En nombre de otro (Proxies)",
+      "year": 2026,
+      "query": "От чужого имени En nombre de otro (Proxies) 2026",
+      "genres": [
+        "триллер",
+        "детектив",
+        "драма"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "ubiystva-v-odnom-zdanii-only-murders-in-the-building-6-sezon-2021",
+      "title": "Убийства в одном здании",
+      "originalTitle": "Only Murders in the Building (6 сезон)",
+      "year": 2021,
+      "query": "Убийства в одном здании Only Murders in the Building (6 сезон) 2021",
+      "genres": [
+        "детектив",
+        "комедия",
+        "криминал"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.7,
+          "votes": 44609,
+          "percent": 77
+        },
+        "imdb": {
+          "value": 8,
+          "votes": 210000,
+          "percent": 80
+        },
+        "rottenTomatoes": {
+          "critics": 92,
+          "audience": 90
+        }
+      }
+    },
+    {
+      "id": "garfild-garfield-1-sezon-2026",
+      "title": "Гарфилд",
+      "originalTitle": "Garfield (1 сезон)",
+      "year": 2026,
+      "query": "Гарфилд Garfield (1 сезон) 2026",
+      "genres": [
+        "мультфильм",
+        "комедия",
+        "приключения"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "bunt-bunt-1-sezon-2026",
+      "title": "Бунт",
+      "originalTitle": "Bunt (1 сезон)",
+      "year": 2026,
+      "query": "Бунт Bunt (1 сезон) 2026",
+      "genres": [
+        "драма"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 8.1,
+          "votes": 53,
+          "percent": 81
+        }
+      }
+    },
+    {
+      "id": "ubiystvo-dzhonbenet-remsi-the-murder-of-jonben-t-ramsey-1-sezon-2026",
+      "title": "Убийство Джонбенет Рэмси",
+      "originalTitle": "The Murder of JonBenét Ramsey (1 сезон)",
+      "year": 2026,
+      "query": "Убийство Джонбенет Рэмси The Murder of JonBenét Ramsey (1 сезон) 2026",
+      "genres": [
+        "драма",
+        "криминал",
+        "биография"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "kto-chert-voz-mi-takoy-heymish-who-the-hell-is-hamish-1-sezon-2026",
+      "title": "Кто, черт возьми, такой Хеймиш?",
+      "originalTitle": "Who the Hell Is Hamish? (1 сезон)",
+      "year": 2026,
+      "query": "Кто, черт возьми, такой Хеймиш? Who the Hell Is Hamish? (1 сезон) 2026",
+      "genres": [
+        "драма",
+        "криминал"
+      ],
+      "ratings": {}
+    }
+  ]
+}
