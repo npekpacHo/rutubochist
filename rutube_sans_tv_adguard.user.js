@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.5
+// @version      1.6.6
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.5';
+  const UI_VERSION = '1.6.6';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -3232,12 +3232,28 @@
         display: none !important;
       }
 
-      /* Верхние вкладки «Главная / Фильмы / Сериалы» на мобильном тоже становятся
-         лишними после переноса навигации в drawer. На ПК их сохраняем. */
+      /* Верхние вкладки скрываем на мобильной главной, но не внутри каталога
+         «Кино и сериалы»: там нужны все три оставленные вкладки. */
       @media (hover: none) and (pointer: coarse), (max-width: 760px) {
-        html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"] [data-rtst-mobile-top-tabs="1"] {
+        html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"]:not([data-rtst-movies-catalogue="1"]) [data-rtst-mobile-top-tabs="1"] {
           display: none !important;
         }
+      }
+
+      /* Партнёрские вкладки с логотипами скрываем сразу, в том числе при
+         динамической вставке. Остальные лишние вкладки помечает белый список. */
+      html[data-rtst-clean-chrome="1"][data-rtst-movies-catalogue="1"] .wdp-tabs-module__list-full-width > [role="tablist"] > .wdp-tab-module__tab-with-logo[role="tab"],
+      html[data-rtst-clean-chrome="1"][data-rtst-movies-catalogue="1"] [data-rtst-movies-tab-hidden="1"] {
+        display: none !important;
+      }
+
+      /* Брендированные витрины — промо-блоки. Скрываем весь внешний section
+         для разметки RUTUBE с логотипом, фоном и галереей внутри root. */
+      html[data-rtst-clean-chrome="1"] .brand-selection-branding-storefront-showcase-module__root {
+        display: none !important;
+      }
+      html[data-rtst-clean-chrome="1"] section:has(> .brand-selection-branding-storefront-showcase-module__root) {
+        display: none !important;
       }
 
       [data-rtst-primary-home="1"] .rtst-primary-home-icon,
@@ -4272,6 +4288,7 @@
     if (!root) return;
     const safePage = page || currentRutubePageType();
     root.dataset.rtstPage = safePage;
+    root.dataset.rtstMoviesCatalogue = isMoviesSerialsPage() ? '1' : '0';
     root.dataset.rtstEnabled = settings.enabled ? '1' : '0';
     const cleanChromeOn = Boolean(settings.cleanRutubeChrome || settings.hideSideMenuPolitics);
     root.dataset.rtstCleanChrome = (settings.enabled && cleanChromeOn) ? '1' : '0';
@@ -4426,9 +4443,9 @@
             display: none !important;
           }
           .wdp-showcase-module__wdp-showcase:has(a[href="/tags/video/5989/"]),
-          html[data-rtst-page="home"] .wdp-slider-module__root:has(img[src*="/promoitem/"]),
-          html[data-rtst-page="home"] .wdp-slider-module__root:has([class*="wdp-slider-item-module__banner"] img[src*="/promoitem/"]),
-          html[data-rtst-page="home"] .wdp-slider-module__root:has(a[href*="erid="]),
+          html:is([data-rtst-page="home"], [data-rtst-movies-catalogue="1"]) .wdp-slider-module__root:has(img[src*="/promoitem/"]),
+          html:is([data-rtst-page="home"], [data-rtst-movies-catalogue="1"]) .wdp-slider-module__root:has([class*="wdp-slider-item-module__banner"] img[src*="/promoitem/"]),
+          html:is([data-rtst-page="home"], [data-rtst-movies-catalogue="1"]) .wdp-slider-module__root:has(a[href*="erid="]),
           .wdp-video-carousel-module__outer:has(img[src*="/promoitem/"]),
           .wdp-video-carousel-module__outer:has([data-slide*="промобаннер" i]),
           .wdp-video-carousel-module__outer:has(a[href*="utm_medium=banner"]),
@@ -11064,7 +11081,7 @@
     // RUTUBE оборачивает верхний tablist в отдельный контейнер. Помечаем именно
     // его, но скрываем CSS-ом только в mobile-контексте. Это сохраняет вкладки на ПК.
     const previous = new Set(document.querySelectorAll('[data-rtst-mobile-top-tabs="1"]'));
-    const tabs = isHomePage() || isHomeFeedPage() || isMoviesSerialsPage()
+    const tabs = isHomePage() || isHomeFeedPage()
       ? document.querySelectorAll('[role="tablist"]') : [];
     tabs.forEach((tablist) => {
       if (!tablist || isRtstUiElement(tablist)) return;
@@ -11086,10 +11103,37 @@
     for (const obsolete of previous) obsolete.removeAttribute('data-rtst-mobile-top-tabs');
   }
 
+  function cleanMovieCatalogueTabs() {
+    // Распознаём нужный tablist по трём штатным вкладкам, а не по ID,
+    // версии CSS-модулей или именам сегодняшних онлайн-кинотеатров.
+    const allowed = ['главная', 'фильмы', 'сериалы'];
+    const previous = new Set(document.querySelectorAll('[data-rtst-movies-tab-hidden="1"]'));
+    if (isMoviesSerialsPage()) {
+      document.querySelectorAll('[role="tablist"]').forEach((list) => {
+        if (isRtstUiElement(list)) return;
+        const tabs = Array.from(list.querySelectorAll('[role="tab"]'))
+          .filter(tab => tab.closest('[role="tablist"]') === list)
+          .map(tab => ({
+            tab,
+            label: normalize(tab.textContent) || normalize(tab.getAttribute('aria-label'))
+          }));
+        if (!allowed.every(label => tabs.some(item => item.label === label))) return;
+
+        for (const { tab, label } of tabs) {
+          if (allowed.includes(label)) continue;
+          if (!previous.delete(tab)) tab.setAttribute('data-rtst-movies-tab-hidden', '1');
+        }
+      });
+    }
+    // React может переиспользовать прежний узел при смене вкладки или страницы.
+    for (const obsolete of previous) obsolete.removeAttribute('data-rtst-movies-tab-hidden');
+  }
+
   function cleanRutubeChrome() {
     hideEridAds(document);
     ensurePrimaryMenu();
     markMobileTopCategoryTabs();
+    cleanMovieCatalogueTabs();
 
     document.querySelectorAll(
       '[class*="application-module__bottom-content"], ' +
@@ -11114,14 +11158,14 @@
       if (!isRtstUiElement(banner)) forceHideChromeElement(banner, 'баннер rutube');
     });
 
-    if (currentRutubePageType() === 'home') {
+    if (currentRutubePageType() === 'home' || isMoviesSerialsPage()) {
       document.querySelectorAll('.wdp-slider-module__root').forEach((slider) => {
         if (isRtstUiElement(slider)) return;
         const promoImages = slider.querySelectorAll('img[src*="/promoitem/"]');
         const hasPromoBanner = Boolean(slider.querySelector('[class*="wdp-slider-item-module__banner"] img[src*="/promoitem/"]'));
         const hasAdMarker = Boolean(slider.querySelector('a[href*="erid="], [data-slide*="промобаннер" i]'));
         if (!(promoImages.length >= 1 && (hasPromoBanner || hasAdMarker || promoImages.length >= 2))) return;
-        forceHideChromeElement(slider, 'рекламная карусель на главной');
+        forceHideChromeElement(slider, 'рекламная карусель');
       });
     }
 
@@ -11173,7 +11217,7 @@
       if (match) softHideChromeElement(findChromeBlockTarget(el), `блок: ${match}`);
     });
 
-    if (isHomePage() || isHomeFeedPage() || isMoviesSerialsPage()) {
+    if (isHomePage() || isHomeFeedPage()) {
       const catalogueTabs = ['главная', 'фильмы', 'сериалы'];
       document.querySelectorAll('[role="tablist"] button[role="tab"]').forEach((tab) => {
         const text = normalize(tab.textContent || '');
