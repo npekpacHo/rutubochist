@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.4
+// @version      1.6.5
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.4';
+  const UI_VERSION = '1.6.5';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -3049,6 +3049,11 @@
 
   function addStyle() {
     if (document.getElementById('rtst-style')) return;
+    // Эти разделы RUTUBE может разместить за пределами первого списка меню.
+    const hiddenMenuPaths = ['/feeds/plus', '/feeds/live', '/feeds/zimavprostokvashino']
+      .flatMap(path => [`[href="${path}"]`, `[href^="${path}/"]`, `[href^="${path}?"]`, `[href^="${path}#"]`])
+      .concat('[href^="/itogi20"]');
+    const hiddenMenuLink = `a:is(.menu-item-module__menu-item, .wdp-mobile-menu-module__mobile-menu-item):is(${hiddenMenuPaths.join(', ')})`;
     const css = `
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__right,
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__side,
@@ -3211,6 +3216,15 @@
         }
       }
       .rtst-primary-pruned { display: none !important; }
+
+      /* Кинопоиск, ТВ-каналы, Простоквашино и ежегодные «Мои итоги».
+         Скрываем и ссылку, и её строку в меню без пустого места. */
+      html[data-rtst-clean-chrome="1"] ${hiddenMenuLink} {
+        display: none !important;
+      }
+      html[data-rtst-clean-chrome="1"] :is(li, [role="listitem"], .menu-links-module__list-item):has(> ${hiddenMenuLink}) {
+        display: none !important;
+      }
 
       /* Нижняя мобильная панель RUTUBE дублирует навигацию и съедает высоту.
          При включённой очистке вся нужная навигация живёт в боковом меню. */
