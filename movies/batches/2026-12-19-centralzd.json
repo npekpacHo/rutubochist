@@ -1,0 +1,244 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2026-12-19-centralzd",
+  "title": "Что посмотреть от 19.12.2026",
+  "date": "2026-12-19",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_19122026_14640983",
+  "extractedAt": "2026-12-19T18:29:02.843Z",
+  "count": 10,
+  "items": [
+    {
+      "id": "rokki-eto-ya-i-play-rocky-2026",
+      "title": "Рокки — это я",
+      "originalTitle": "I Play Rocky",
+      "year": 2026,
+      "query": "Рокки — это я I Play Rocky 2026",
+      "genres": [
+        "биография",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 8.1,
+          "votes": 6000,
+          "percent": 81
+        },
+        "imdb": {
+          "value": 8.2,
+          "votes": 22000,
+          "percent": 82
+        },
+        "rottenTomatoes": {
+          "critics": 87,
+          "audience": 98
+        }
+      }
+    },
+    {
+      "id": "rey-gann-ray-gunn-2026",
+      "title": "Рэй Ганн",
+      "originalTitle": "Ray Gunn",
+      "year": 2026,
+      "query": "Рэй Ганн Ray Gunn 2026",
+      "genres": [
+        "мультфильм",
+        "фантастика",
+        "боевик",
+        "криминал",
+        "детектив"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.6,
+          "votes": 1300,
+          "percent": 76
+        },
+        "rottenTomatoes": {
+          "critics": 91,
+          "audience": 97
+        }
+      }
+    },
+    {
+      "id": "psihopatka-victorian-psycho-2026",
+      "title": "Психопатка",
+      "originalTitle": "Victorian Psycho",
+      "year": 2026,
+      "query": "Психопатка Victorian Psycho 2026",
+      "genres": [
+        "ужасы",
+        "триллер",
+        "черная комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.2,
+          "votes": 2857,
+          "percent": 62
+        },
+        "imdb": {
+          "value": 6.1,
+          "votes": 2600,
+          "percent": 61
+        },
+        "rottenTomatoes": {
+          "critics": 76,
+          "audience": 64
+        }
+      }
+    },
+    {
+      "id": "bumazhnyy-tigr-paper-tiger-2026",
+      "title": "Бумажный тигр",
+      "originalTitle": "Paper Tiger",
+      "year": 2026,
+      "query": "Бумажный тигр Paper Tiger 2026",
+      "genres": [
+        "криминал",
+        "триллер",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.6,
+          "votes": 853,
+          "percent": 66
+        },
+        "imdb": {
+          "value": 6.9,
+          "votes": 7200,
+          "percent": 69
+        },
+        "rottenTomatoes": {
+          "critics": 87,
+          "audience": 69
+        }
+      }
+    },
+    {
+      "id": "edinstvennyy-karmannik-v-n-yu-yorke-the-only-living-pickpocket-in-new-york-2026",
+      "title": "Единственный карманник в Нью-Йорке",
+      "originalTitle": "The Only Living Pickpocket in New York",
+      "year": 2026,
+      "query": "Единственный карманник в Нью-Йорке The Only Living Pickpocket in New York 2026",
+      "genres": [
+        "криминал",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.8,
+          "votes": 231,
+          "percent": 68
+        },
+        "imdb": {
+          "value": 7.2,
+          "votes": 4400,
+          "percent": 72
+        },
+        "rottenTomatoes": {
+          "critics": 97
+        }
+      }
+    },
+    {
+      "id": "hershi-imperiya-hershi-hershey-2026",
+      "title": "Херши (Империя Херши)",
+      "originalTitle": "Hershey",
+      "year": 2026,
+      "query": "Херши (Империя Херши) Hershey 2026",
+      "genres": [
+        "биография",
+        "драма"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.7,
+          "votes": 1600,
+          "percent": 67
+        },
+        "rottenTomatoes": {
+          "critics": 21,
+          "audience": 93
+        }
+      }
+    },
+    {
+      "id": "ne-zhaley-sahara-give-me-some-sugah-2026",
+      "title": "Не жалей сахара",
+      "originalTitle": "Give Me Some Sugah",
+      "year": 2026,
+      "query": "Не жалей сахара Give Me Some Sugah 2026",
+      "genres": [
+        "драма"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.5,
+          "votes": 241,
+          "percent": 65
+        }
+      }
+    },
+    {
+      "id": "mysh-mouse-2026",
+      "title": "Мышь",
+      "originalTitle": "Mouse",
+      "year": 2026,
+      "query": "Мышь Mouse 2026",
+      "genres": [
+        "драма",
+        "комедия"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.9,
+          "votes": 618,
+          "percent": 79
+        },
+        "rottenTomatoes": {
+          "critics": 99
+        }
+      }
+    },
+    {
+      "id": "chempionskiy-sostav-campioni-the-champs-2026",
+      "title": "Чемпионский состав",
+      "originalTitle": "Campioni (The Champs)",
+      "year": 2026,
+      "query": "Чемпионский состав Campioni (The Champs) 2026",
+      "genres": [
+        "комедия",
+        "драма",
+        "спорт",
+        "фэнтези",
+        "боевик",
+        "приключения"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 8.1,
+          "votes": 49000,
+          "percent": 81
+        },
+        "rottenTomatoes": {
+          "critics": 78,
+          "audience": 93
+        }
+      }
+    },
+    {
+      "id": "korol-frisko-frisco-king-1-sezon-2026",
+      "title": "Король Фриско",
+      "originalTitle": "Frisco King (1 сезон)",
+      "year": 2026,
+      "query": "Король Фриско Frisco King (1 сезон) 2026",
+      "genres": [
+        "криминал",
+        "драма"
+      ],
+      "ratings": {}
+    }
+  ]
+}
