@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.6
+// @version      1.6.7
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.6';
+  const UI_VERSION = '1.6.7';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -3050,7 +3050,7 @@
   function addStyle() {
     if (document.getElementById('rtst-style')) return;
     // Эти разделы RUTUBE может разместить за пределами первого списка меню.
-    const hiddenMenuPaths = ['/feeds/plus', '/feeds/live', '/feeds/zimavprostokvashino']
+    const hiddenMenuPaths = ['/feeds/plus', '/feeds/live', '/feeds/zimavprostokvashino', '/feeds/stoloto', '/feeds/kinokanikuly']
       .flatMap(path => [`[href="${path}"]`, `[href^="${path}/"]`, `[href^="${path}?"]`, `[href^="${path}#"]`])
       .concat('[href^="/itogi20"]');
     const hiddenMenuLink = `a:is(.menu-item-module__menu-item, .wdp-mobile-menu-module__mobile-menu-item):is(${hiddenMenuPaths.join(', ')})`;
@@ -3217,7 +3217,7 @@
       }
       .rtst-primary-pruned { display: none !important; }
 
-      /* Кинопоиск, ТВ-каналы, Простоквашино и ежегодные «Мои итоги».
+      /* Дополнительные промо-разделы и ежегодные «Мои итоги».
          Скрываем и ссылку, и её строку в меню без пустого места. */
       html[data-rtst-clean-chrome="1"] ${hiddenMenuLink} {
         display: none !important;
