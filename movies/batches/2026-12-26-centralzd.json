@@ -1,0 +1,326 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2026-12-26-centralzd",
+  "title": "Что посмотреть от 26.12.2026",
+  "date": "2026-12-26",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_26122026_14664770",
+  "extractedAt": "2026-12-26T11:36:14.380Z",
+  "count": 13,
+  "items": [
+    {
+      "id": "novye-pohozhdeniya-kliffa-buta-the-further-mis-adventures-of-cliff-booth-2026",
+      "title": "Новые похождения Клиффа Бута",
+      "originalTitle": "The Further Mis-Adventures of Cliff Booth",
+      "year": 2026,
+      "query": "Новые похождения Клиффа Бута The Further Mis-Adventures of Cliff Booth 2026",
+      "genres": [
+        "боевик",
+        "триллер",
+        "драма",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.2,
+          "votes": 1564,
+          "percent": 72
+        },
+        "imdb": {
+          "value": 7.7,
+          "votes": 10000,
+          "percent": 77
+        },
+        "rottenTomatoes": {
+          "critics": 77,
+          "audience": 91
+        }
+      }
+    },
+    {
+      "id": "skrudzh-ebenezer-2026",
+      "title": "Скрудж",
+      "originalTitle": "Ebenezer",
+      "year": 2026,
+      "query": "Скрудж Ebenezer 2026",
+      "genres": [
+        "фэнтези",
+        "драма",
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.7,
+          "votes": 9460,
+          "percent": 77
+        },
+        "imdb": {
+          "value": 7.2,
+          "votes": 27000,
+          "percent": 72
+        },
+        "rottenTomatoes": {
+          "critics": 55,
+          "audience": 89
+        }
+      }
+    },
+    {
+      "id": "znakomstvo-s-fakerami-novaya-glava-focker-in-law-2026",
+      "title": "Знакомство с Факерами: Новая глава",
+      "originalTitle": "Focker In-Law",
+      "year": 2026,
+      "query": "Знакомство с Факерами: Новая глава Focker In-Law 2026",
+      "genres": [
+        "комедия"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.3,
+          "votes": 2000,
+          "percent": 63
+        },
+        "imdb": {
+          "value": 6.3,
+          "votes": 12000,
+          "percent": 63
+        },
+        "rottenTomatoes": {
+          "critics": 37,
+          "audience": 86
+        }
+      }
+    },
+    {
+      "id": "vechnoe-vozvraschenie-eternal-return-2025",
+      "title": "Вечное возвращение",
+      "originalTitle": "Eternal Return",
+      "year": 2025,
+      "query": "Вечное возвращение Eternal Return 2025",
+      "genres": [
+        "фантастика",
+        "фэнтези",
+        "мелодрама"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6,
+          "votes": 178,
+          "percent": 60
+        },
+        "rottenTomatoes": {
+          "critics": 55
+        }
+      }
+    },
+    {
+      "id": "ubit-kastro-killing-castro-2026",
+      "title": "Убить Кастро",
+      "originalTitle": "Killing Castro",
+      "year": 2026,
+      "query": "Убить Кастро Killing Castro 2026",
+      "genres": [
+        "триллер",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 5.6,
+          "votes": 129,
+          "percent": 56
+        },
+        "imdb": {
+          "value": 5.3,
+          "votes": 484,
+          "percent": 53
+        },
+        "rottenTomatoes": {
+          "critics": 65
+        }
+      }
+    },
+    {
+      "id": "vkuskill-chirudo-2026",
+      "title": "Вкускилл",
+      "originalTitle": "Chirudo",
+      "year": 2026,
+      "query": "Вкускилл Chirudo 2026",
+      "genres": [
+        "ужасы",
+        "комедия",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.2,
+          "votes": 1224,
+          "percent": 62
+        },
+        "imdb": {
+          "value": 6.3,
+          "votes": 335,
+          "percent": 63
+        }
+      }
+    },
+    {
+      "id": "prizrachnyy-soldat-ghost-soldier-2026",
+      "title": "Призрачный солдат",
+      "originalTitle": "Ghost Soldier",
+      "year": 2026,
+      "query": "Призрачный солдат Ghost Soldier 2026",
+      "genres": [
+        "боевик",
+        "триллер",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.1,
+          "votes": 446,
+          "percent": 61
+        },
+        "imdb": {
+          "value": 6.5,
+          "votes": 2900,
+          "percent": 65
+        },
+        "rottenTomatoes": {
+          "critics": 40,
+          "audience": 90
+        }
+      }
+    },
+    {
+      "id": "dzhimmi-jimmy-2026",
+      "title": "Джимми",
+      "originalTitle": "Jimmy",
+      "year": 2026,
+      "query": "Джимми Jimmy 2026",
+      "genres": [
+        "драма",
+        "биография"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.4,
+          "votes": 286,
+          "percent": 74
+        }
+      }
+    },
+    {
+      "id": "mia-i-monstry-monster-mia-2026",
+      "title": "Миа и монстры",
+      "originalTitle": "Monster Mia",
+      "year": 2026,
+      "query": "Миа и монстры Monster Mia 2026",
+      "genres": [
+        "мультфильм",
+        "фэнтези",
+        "приключения",
+        "комедия",
+        "семейный"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.3,
+          "votes": 130,
+          "percent": 63
+        }
+      }
+    },
+    {
+      "id": "o-chem-govoryat-lyubovniki-breve-storia-d-amore-2025",
+      "title": "О чём говорят любовники",
+      "originalTitle": "Breve storia d'amore",
+      "year": 2025,
+      "query": "О чём говорят любовники Breve storia d'amore 2025",
+      "genres": [
+        "драма",
+        "мелодрама",
+        "комедия",
+        "триллер"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.6,
+          "votes": 441,
+          "percent": 66
+        },
+        "imdb": {
+          "value": 6.4,
+          "votes": 517,
+          "percent": 64
+        }
+      }
+    },
+    {
+      "id": "vzroslye-pod-prismotrom-arkipelag-2026",
+      "title": "Взрослые под присмотром",
+      "originalTitle": "Arkipelag",
+      "year": 2026,
+      "query": "Взрослые под присмотром Arkipelag 2026",
+      "genres": [
+        "драма",
+        "комедия",
+        "триллер",
+        "документальный",
+        "биография"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.5,
+          "votes": 99,
+          "percent": 75
+        },
+        "imdb": {
+          "value": 6.3,
+          "votes": 57,
+          "percent": 63
+        }
+      }
+    },
+    {
+      "id": "garri-potter-harry-potter-1-sezon-2026",
+      "title": "Гарри Поттер",
+      "originalTitle": "Harry Potter (1 сезон)",
+      "year": 2026,
+      "query": "Гарри Поттер Harry Potter (1 сезон) 2026",
+      "genres": [
+        "фэнтези",
+        "драма",
+        "приключения"
+      ],
+      "ratings": {}
+    },
+    {
+      "id": "emili-v-parizhe-emily-in-paris-6-sezon-2020",
+      "title": "Эмили в Париже",
+      "originalTitle": "Emily in Paris (6 сезон)",
+      "year": 2020,
+      "query": "Эмили в Париже Emily in Paris (6 сезон) 2020",
+      "genres": [
+        "мелодрама",
+        "комедия",
+        "драма"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.4,
+          "votes": 91340,
+          "percent": 74
+        },
+        "imdb": {
+          "value": 6.8,
+          "votes": 147000,
+          "percent": 68
+        },
+        "rottenTomatoes": {
+          "critics": 64,
+          "audience": 47
+        }
+      }
+    }
+  ]
+}
