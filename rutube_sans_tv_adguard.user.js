@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.7
+// @version      1.6.10
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.7';
+  const UI_VERSION = '1.6.10';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -3049,11 +3049,12 @@
 
   function addStyle() {
     if (document.getElementById('rtst-style')) return;
-    // Эти разделы RUTUBE может разместить за пределами первого списка меню.
-    const hiddenMenuPaths = ['/feeds/plus', '/feeds/live', '/feeds/zimavprostokvashino', '/feeds/stoloto', '/feeds/kinokanikuly']
+    // Только совместимость с другими блоками меню. Первый блок очищается
+    // независимо от названий и адресов скрываемых разделов.
+    const otherMenuPaths = ['/feeds/plus', '/feeds/live', '/feeds/zimavprostokvashino', '/feeds/stoloto', '/feeds/kinokanikuly', '/categories', '/feeds/top']
       .flatMap(path => [`[href="${path}"]`, `[href^="${path}/"]`, `[href^="${path}?"]`, `[href^="${path}#"]`])
       .concat('[href^="/itogi20"]');
-    const hiddenMenuLink = `a:is(.menu-item-module__menu-item, .wdp-mobile-menu-module__mobile-menu-item):is(${hiddenMenuPaths.join(', ')})`;
+    const otherMenuLink = `a:is(.menu-item-module__menu-item, .wdp-mobile-menu-module__mobile-menu-item):is(${otherMenuPaths.join(', ')}):not(ul[data-rtst-primary-menu="1"] > li > a)`;
     const css = `
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__right,
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__side,
@@ -3206,23 +3207,24 @@
         overflow: hidden !important;
       }
 
-      /* Первый блок меню работает как белый список: RUTUBE может добавлять что угодно,
-         но остаются только четыре нужных раздела и наш пункт «Что посмотреть». */
+      /* Белый список первого блока применяется сразу во всех трёх desktop-меню.
+         Для мобильного drawer без штатной «Главной» тот же фильтр активирует
+         метка распознанного списка. Новые пункты скрываются самим CSS. */
       @supports selector(ul:has(a[href])) {
         html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"]
-        ul[class*="menu-links-module__list"]:has(a[href="/feeds/movies-serials/"]):has(a[href="/categories/"]):has(a[href="/feeds/top/"])
-        > li:not([data-rtst-primary-movie="1"]):not(:has(a[href="/"])):not(:has(a[href="/feeds/movies-serials/"])):not(:has(a[href="/categories/"])):not(:has(a[href="/feeds/top/"])) {
+        :is(${PRIMARY_MENU_NATIVE_SELECTOR}:has(> li > a[href="/"]):has(> li > a[href="/feeds/movies-serials/"]),
+            ul.menu-links-module__list[data-rtst-primary-menu="1"]:has(> li > a[href="/feeds/movies-serials/"]))
+        > li:not([data-rutubochist-menu-item="watch"]):not(:has(> a:is([href="/"], [href="/feeds/movies-serials/"]))) {
           display: none !important;
         }
       }
-      .rtst-primary-pruned { display: none !important; }
+      html[data-rtst-clean-chrome="1"] .rtst-primary-pruned { display: none !important; }
 
-      /* Дополнительные промо-разделы и ежегодные «Мои итоги».
-         Скрываем и ссылку, и её строку в меню без пустого места. */
-      html[data-rtst-clean-chrome="1"] ${hiddenMenuLink} {
+      /* Прежние адресные правила сохраняются только для других блоков меню. */
+      html[data-rtst-clean-chrome="1"] ${otherMenuLink} {
         display: none !important;
       }
-      html[data-rtst-clean-chrome="1"] :is(li, [role="listitem"], .menu-links-module__list-item):has(> ${hiddenMenuLink}) {
+      html[data-rtst-clean-chrome="1"] :is(li, [role="listitem"], .menu-links-module__list-item):has(> ${otherMenuLink}) {
         display: none !important;
       }
 
@@ -8428,36 +8430,29 @@
     });
   }
 
-  const PRIMARY_MENU_ALLOWED_PATHS = ['/', '/feeds/movies-serials/', '/categories/', '/feeds/top/'];
-  const PRIMARY_MENU_CORE_PATHS = ['/feeds/movies-serials/', '/categories/', '/feeds/top/'];
+  const PRIMARY_MENU_NATIVE_SELECTOR = 'nav.menu-content-module__content .menu-content-module__content-wrapper > ul.menu-links-module__list';
+  const PRIMARY_MENU_OWN_SELECTOR = '[data-rtst-primary-home="1"], [data-rtst-primary-movie="1"], [data-rutubochist-menu-item="watch"]';
 
-  function primaryMenuPath(value) {
-    try {
-      const path = new URL(String(value || ''), location.origin).pathname || '/';
-      return path === '/' ? '/' : path.replace(/\/+$/, '') + '/';
-    } catch (e) {
-      return '';
-    }
-  }
+  function getPrimaryMenuInfo(list) {
+    if (!list || !list.matches || !list.matches('ul.menu-links-module__list')) return null;
+    const items = Array.from(list.children).filter(item => item.matches('li'));
+    const nativeItems = items.filter(item => !item.matches(PRIMARY_MENU_OWN_SELECTOR));
+    const nativeLink = (path) => nativeItems.find(item => item.querySelector(`:scope > a[href="${path}"]`));
+    const movieItem = nativeLink('/feeds/movies-serials/');
+    if (!movieItem) return null;
+    const nativeHome = nativeLink('/');
 
-  function isMobileDrawerPrimaryMenuList(list) {
-    if (!list || !list.closest) return false;
-    return Boolean(list.closest('[class*="menu-content-module__content-wrapper"], [class*="menu-content-module__content"], [class*="menu-drawer" i]'));
-  }
+    // На ПК узнаём штатный список только по структуре и двум нужным ссылкам.
+    // Мобильный drawer иногда не содержит «Главную»: разрешаем восстановить её
+    // только в первом непосредственном списке штатной обёртки/меню drawer.
+    const wrapper = list.parentElement;
+    const drawer = list.closest('[class*="menu-drawer" i]');
+    const firstInWrapper = wrapper && wrapper.matches('.menu-content-module__content-wrapper')
+      && Array.from(wrapper.children).find(el => el.matches('ul.menu-links-module__list')) === list;
+    const firstInDrawer = drawer && drawer.querySelector('ul.menu-links-module__list') === list;
+    if (!(nativeHome && list.matches(PRIMARY_MENU_NATIVE_SELECTOR)) && !firstInWrapper && !firstInDrawer) return null;
 
-  function isPrimaryMenuList(list) {
-    if (!list || !list.querySelectorAll) return false;
-    const className = String(list.className || '');
-    const menuContext = /menu/i.test(className) || Boolean(list.closest('[class*="menu" i], nav, aside'));
-    if (!menuContext) return false;
-
-    const paths = new Set(Array.from(list.querySelectorAll('a[href]')).map((a) => primaryMenuPath(a.getAttribute('href'))));
-    if (PRIMARY_MENU_ALLOWED_PATHS.every((path) => paths.has(path))) return true;
-
-    // В мобильном drawer RUTUBE не кладёт «Главную» в первый список: она живёт
-    // в бесполезной нижней панели. Узнаём этот список по трём стабильным разделам,
-    // а «Главную» добавляем сами.
-    return isMobileDrawerPrimaryMenuList(list) && PRIMARY_MENU_CORE_PATHS.every((path) => paths.has(path));
+    return { movieItem, nativeHome, items };
   }
 
   function clearPrimaryMenuActiveState(link) {
@@ -8469,97 +8464,114 @@
   }
 
   function restorePrimaryMenu() {
-    document.querySelectorAll('[data-rtst-primary-movie="1"], [data-rtst-primary-home="1"]').forEach((item) => item.remove());
-    document.querySelectorAll('.rtst-primary-pruned').forEach((item) => item.classList.remove('rtst-primary-pruned'));
+    document.querySelectorAll(PRIMARY_MENU_OWN_SELECTOR).forEach(item => item.remove());
+    document.querySelectorAll('[data-rtst-primary-menu="1"]').forEach(list => list.removeAttribute('data-rtst-primary-menu'));
+    document.querySelectorAll('.rtst-primary-pruned').forEach(item => item.classList.remove('rtst-primary-pruned'));
   }
 
   function ensurePrimaryMenu() {
     const cleanOn = Boolean(settings.enabled && (settings.cleanRutubeChrome || settings.hideSideMenuPolitics));
     if (!cleanOn || isEmbeddedRutubePlayer()) { restorePrimaryMenu(); return; }
 
-    document.querySelectorAll('[data-rtst-primary-movie="1"], [data-rtst-primary-home="1"]').forEach((item) => {
-      if (!isPrimaryMenuList(item.parentElement)) item.remove();
+    const menus = new Map();
+    document.querySelectorAll('ul.menu-links-module__list').forEach(list => {
+      const info = getPrimaryMenuInfo(list);
+      if (info) menus.set(list, info);
+    });
+    document.querySelectorAll(PRIMARY_MENU_OWN_SELECTOR).forEach(item => {
+      if (!menus.has(item.parentElement)) item.remove();
+    });
+    document.querySelectorAll('[data-rtst-primary-menu="1"]').forEach(list => {
+      if (menus.has(list)) return;
+      list.removeAttribute('data-rtst-primary-menu');
+      Array.from(list.children).forEach(item => item.classList.remove('rtst-primary-pruned'));
     });
 
-    document.querySelectorAll('ul[class*="menu" i], nav ul, aside ul').forEach((list) => {
-      if (!isPrimaryMenuList(list)) return;
+    // Для современных браузеров JS только поддерживает наши собственные пункты
+    // и распознаёт мобильный список. Маркировка строк нужна лишь без CSS :has().
+    const cssWhitelist = typeof CSS !== 'undefined' && CSS.supports('selector(ul:has(a[href]))');
+    for (const [list, info] of menus) {
+      list.dataset.rtstPrimaryMenu = '1';
+      const { movieItem, nativeHome, items } = info;
+      const homeItems = items.filter(item => item.dataset.rtstPrimaryHome === '1');
+      let homeItem = nativeHome ? null : homeItems.shift();
+      homeItems.forEach(item => item.remove());
+      if (!nativeHome && !homeItem) {
+        homeItem = movieItem.cloneNode(true);
+        homeItem.dataset.rtstPrimaryHome = '1';
+        const homeLink = homeItem.querySelector(':scope > a[href]');
+        homeLink.setAttribute('href', '/');
+        homeLink.title = 'На главную RUTUBE';
+        homeLink.setAttribute('aria-label', 'Главная');
+        homeLink.removeAttribute('data-rtst-action');
+        clearPrimaryMenuActiveState(homeLink);
 
-      const mobileDrawer = isMobileDrawerPrimaryMenuList(list);
+        const homeTitle = homeLink.querySelector('[class*="menu-item-module__menu-item-title"], p, [class*="title" i]');
+        if (homeTitle) homeTitle.textContent = 'Главная';
 
-      Array.from(list.children).forEach((item) => {
-        if (item.dataset && (item.dataset.rtstPrimaryMovie === '1' || item.dataset.rtstPrimaryHome === '1')) return;
-        const link = item.querySelector && item.querySelector('a[href]');
-        const keep = link && PRIMARY_MENU_ALLOWED_PATHS.includes(primaryMenuPath(link.getAttribute('href')));
-        item.classList.toggle('rtst-primary-pruned', !keep);
-      });
-
-      const templateLink = Array.from(list.querySelectorAll('a[href]')).find((a) => primaryMenuPath(a.getAttribute('href')) === '/feeds/movies-serials/')
-        || Array.from(list.querySelectorAll('a[href]')).find((a) => primaryMenuPath(a.getAttribute('href')) === '/feeds/top/')
-        || list.querySelector('a[href]');
-      const templateItem = templateLink && templateLink.closest('li, [role="listitem"]');
-      if (!templateItem) return;
-
-      // После скрытия нижнего mobile-toolbar возвращаем «Главную» в drawer.
-      if (mobileDrawer && !Array.from(list.querySelectorAll('a[href]')).some((a) => primaryMenuPath(a.getAttribute('href')) === '/')) {
-        if (!list.querySelector(':scope > [data-rtst-primary-home="1"]')) {
-          const homeItem = templateItem.cloneNode(true);
-          homeItem.dataset.rtstPrimaryHome = '1';
-          homeItem.classList.remove('rtst-primary-pruned');
-          const homeLink = homeItem.querySelector('a[href]');
-          if (homeLink) {
-            homeLink.setAttribute('href', '/');
-            homeLink.title = 'На главную RUTUBE';
-            homeLink.setAttribute('aria-label', 'Главная');
-            homeLink.removeAttribute('data-rtst-action');
-            clearPrimaryMenuActiveState(homeLink);
-
-            const homeTitle = homeLink.querySelector('[class*="menu-item-module__menu-item-title"], p, [class*="title" i]');
-            if (homeTitle) homeTitle.textContent = 'Главная';
-
-            const homeIcon = homeLink.querySelector('[class*="menu-icon-module__icon-image"]');
-            const nativeHomeIcon = document.querySelector('a.wdp-mobile-menu-module__mobile-menu-item[href="/"] [class*="menu-icon-module__icon-image"]');
-            if (homeIcon) {
-              const nativeMask = nativeHomeIcon && (nativeHomeIcon.style.maskImage || nativeHomeIcon.style.webkitMaskImage);
-              if (nativeMask) {
-                homeIcon.style.maskImage = nativeMask;
-                homeIcon.style.webkitMaskImage = nativeMask;
-              } else {
-                homeIcon.removeAttribute('style');
-                homeIcon.classList.add('rtst-primary-home-icon');
-              }
-            }
-
-            list.insertBefore(homeItem, list.firstElementChild);
+        const homeIcon = homeLink.querySelector('[class*="menu-icon-module__icon-image"]');
+        const nativeHomeIcon = document.querySelector('a.wdp-mobile-menu-module__mobile-menu-item[href="/"] [class*="menu-icon-module__icon-image"]');
+        if (homeIcon) {
+          const nativeMask = nativeHomeIcon && (nativeHomeIcon.style.maskImage || nativeHomeIcon.style.webkitMaskImage);
+          if (nativeMask) {
+            homeIcon.style.maskImage = nativeMask;
+            homeIcon.style.webkitMaskImage = nativeMask;
+          } else {
+            homeIcon.removeAttribute('style');
+            homeIcon.classList.add('rtst-primary-home-icon');
           }
         }
       }
+      if (homeItem && homeItem !== list.firstElementChild) list.insertBefore(homeItem, list.firstElementChild);
 
-      if (list.querySelector(':scope > [data-rtst-primary-movie="1"]')) return;
+      const watchItems = items.filter(item => item.matches('[data-rtst-primary-movie="1"], [data-rutubochist-menu-item="watch"]'));
+      let watchItem = watchItems.shift();
+      watchItems.forEach(item => item.remove());
+      if (!watchItem) {
+        watchItem = movieItem.cloneNode(true);
+        const link = watchItem.querySelector(':scope > a[href]');
+        link.setAttribute('href', '#rtst-what-to-watch');
+        link.dataset.rtstAction = 'open-movie-modal';
+        link.title = 'Открыть подборки «Что посмотреть»';
+        link.setAttribute('aria-label', 'Что посмотреть');
+        clearPrimaryMenuActiveState(link);
 
-      const item = templateItem.cloneNode(true);
-      item.dataset.rtstPrimaryMovie = '1';
-      item.classList.remove('rtst-primary-pruned');
-      const link = item.querySelector('a[href]');
-      if (!link) return;
+        const title = link.querySelector('[class*="menu-item-module__menu-item-title"], p, [class*="title" i]');
+        if (title) title.textContent = 'Что посмотреть';
 
-      link.setAttribute('href', '#rtst-what-to-watch');
-      link.dataset.rtstAction = 'open-movie-modal';
-      link.title = 'Открыть подборки «Что посмотреть»';
-      link.setAttribute('aria-label', 'Что посмотреть');
-      clearPrimaryMenuActiveState(link);
-
-      const title = link.querySelector('[class*="menu-item-module__menu-item-title"], p, [class*="title" i]');
-      if (title) title.textContent = 'Что посмотреть';
-
-      const icon = link.querySelector('[class*="menu-icon-module__icon-image"]');
-      if (icon) {
-        icon.removeAttribute('style');
-        icon.classList.add('rtst-primary-movie-icon');
-        icon.innerHTML = eyeQuestionIconSvg('rtst-primary-movie-eye');
+        const icon = link.querySelector('[class*="menu-icon-module__icon-image"]');
+        if (icon) {
+          icon.removeAttribute('style');
+          icon.classList.add('rtst-primary-movie-icon');
+          icon.innerHTML = eyeQuestionIconSvg('rtst-primary-movie-eye');
+        }
       }
+      watchItem.dataset.rtstPrimaryMovie = '1'; // прежние стили и защита собственных элементов
+      watchItem.setAttribute('data-rutubochist-menu-item', 'watch');
+      if (movieItem.nextElementSibling !== watchItem) list.insertBefore(watchItem, movieItem.nextElementSibling);
 
-      list.appendChild(item);
-    });
+      // CSS :has() скрывает новые строки автоматически. Старым браузерам
+      // оставляем простой fallback, не затрагивающий соседние списки.
+      if (!cssWhitelist) {
+        Array.from(list.children).forEach(item => {
+          const keep = item === movieItem || item === nativeHome || item === homeItem || item === watchItem;
+          item.classList.toggle('rtst-primary-pruned', !keep);
+        });
+      } else {
+        list.querySelectorAll(':scope > .rtst-primary-pruned').forEach(item => item.classList.remove('rtst-primary-pruned'));
+      }
+    }
+  }
+
+  function primaryMenuNeedsRepair(list) {
+    if (!list || !list.matches || !list.matches('ul[data-rtst-primary-menu="1"]')) return false;
+    if (!settings.enabled || !(settings.cleanRutubeChrome || settings.hideSideMenuPolitics)) return false;
+    const info = getPrimaryMenuInfo(list);
+    if (!info) return true;
+    const watch = info.items.filter(item => item.matches('[data-rutubochist-menu-item="watch"]'));
+    const homes = info.items.filter(item => item.dataset.rtstPrimaryHome === '1');
+    return watch.length !== 1 || info.movieItem.nextElementSibling !== watch[0]
+      || (info.nativeHome ? homes.length !== 0 : homes.length !== 1);
   }
 
   function reorderSidebar() {
@@ -11016,7 +11028,7 @@
 
     try {
       document.querySelectorAll(safeSelectors.join(',')).forEach((el) => {
-        if (!el || isRtstUiElement(el)) return;
+        if (!el || isRtstUiElement(el) || el.closest('ul[data-rtst-primary-menu="1"]')) return;
         const target = el.matches('a[href], button, [role="link"], [role="button"]') ? findChromeItemTarget(el) : el;
         forceHideSearchChromeElement(target, 'элемент интерфейса rutube');
       });
@@ -11721,6 +11733,10 @@
   function mutationTouchesRutubeContent(mutations) {
     for (const mutation of mutations) {
       if (!mutation || mutation.type !== 'childList') continue;
+      // React может удалить только нашу строку, а обычный фильтр мутаций
+      // намеренно игнорирует собственные элементы. Восстанавливаем меню
+      // существующим планировщиком, но не реагируем на корректную вставку.
+      if (primaryMenuNeedsRepair(mutation.target)) return true;
       // Изменения внутри уже скрытого мусора и нашего собственного интерфейса
       // не повод снова сканировать весь RUTUBE. Вставка новой видимой карточки
       // за пределами этих областей по-прежнему запускает обработку.
