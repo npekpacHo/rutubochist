@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.22
+// @version      1.6.26
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.22';
+  const UI_VERSION = '1.6.26';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -104,7 +104,7 @@
 
   const PLAYER_QUALITY_OPTIONS = ['default', 'auto', '2160', '1440', '1080', '720', '480', '360', '240', '144'];
   const SETTINGS_DEFAULTS = {
-    enabled: true, showHidden: false, hideShorts: true,
+    enabled: true, showHidden: false, hideShorts: true, hideSubscriptionVideos: true,
     cleanRutubeChrome: true, cleanWatchPage: true, disableAutoplay: true, hideComments: false, hideVideoInfo: false,
     stripPlayerAds: true, unlockContextMenu: true, swipeVideoVolume: true, autoFullscreenOnRotate: false, hideVpnPopup: true, dimSearchTrash: true, markWatchedVideos: true, seriesNavigator: true, personalHome: true, hideWatchedPersonalHome: true,
     useCommunityFilter: false, contributeCommunitySignals: true, showMovieRatings: true, markVoiceAds: true,
@@ -668,6 +668,12 @@
     if (typeof saved.cleanRutubeChrome !== 'boolean' && typeof saved.hideSideMenuPolitics === 'boolean') {
       next.cleanRutubeChrome = saved.hideSideMenuPolitics;
     }
+    // При обновлении старая настройка охватывала и подписочные карточки.
+    // Отдельное значение (в том числе из нового бэкапа) всегда приоритетно.
+    if (base === SETTINGS_DEFAULTS && typeof saved.hideSubscriptionVideos !== 'boolean' &&
+        (typeof saved.cleanRutubeChrome === 'boolean' || typeof saved.hideSideMenuPolitics === 'boolean')) {
+      next.hideSubscriptionVideos = next.cleanRutubeChrome;
+    }
     delete next.hideSideMenuPolitics;
     // В 1.3.34 минус-слова Google по ошибке попали в общий фильтр.
     const googleExcludes = new Set(GOOGLE_SEARCH_EXCLUDE_WORDS.map(normalize));
@@ -751,7 +757,7 @@
     if (changed('showHidden')) applyHiddenVisibility();
     if (changed('showMovieRatings') && settings.enabled) syncMovieRatingSurfaces();
     if (changed('personalHome') && !settings.personalHome) removePersonalHome();
-    if (whitelistChanged || filterChanged || ['performanceMode', 'cleanRutubeChrome', 'hideShorts',
+    if (whitelistChanged || filterChanged || ['performanceMode', 'cleanRutubeChrome', 'hideShorts', 'hideSubscriptionVideos',
       'dimSearchTrash', 'markVoiceAds', 'markWatchedVideos', 'personalHome', 'cleanWatchPage',
       'hideComments', 'hideVideoInfo', 'stripPlayerAds', 'hideVpnPopup'].some(changed)) rescanNow();
     else if (homeChanged && settings.personalHome && (isHomePage() || isHomeFeedPage())) void syncPersonalHome(false);
@@ -833,6 +839,16 @@
   const NATIVE_MOVIE_RATING_ICON = 'svg[class*="IconRatingsKinopoiskRating"]';
   const MOVIE_RATING_POSTER = 'a[class*="wdp-card-poster-module__posterWrapper"][href*="/video/"]';
   const MOVIE_TOP_CARDS = 'article.brand-selection-top-card-module__card, section[aria-label="Топ фильмов"], section[aria-label="Топ сериалов"]';
+  // Витрина «Кино и сериалы»: только штатные контейнеры карточек и полок.
+  const MOVIE_CATALOGUE_CARD = 'article, a.wdp-card-vertical-module__card-v2, .wdp-card-wrapper-module__wrapper, .wdp-card-module__wrapper, .wdp-card-module__card, .brand-selection-top-card-module__card, .brand-selection-card-module__card, [class*="brand-selection-"][class$="-card-module__card"], [class*="brand-selection-"][class*="-card-module__card "], [data-testid="video-card" i], [data-testid="movie-card" i], [data-testid="card" i]';
+  const MOVIE_CATALOGUE_SLOT = '.wdp-inline-scroll-gallery-module__wrapper-card, .wdp-grid-module__item, .wdp-carousel-module__item, .wdp-carousel-module__slide, .wdp-slider-module__slide, .wdp-video-carousel-module__item, [data-pos-num]';
+  const MOVIE_CATALOGUE_SHELF = 'section, .wdp-showcase-module__wdp-showcase, .wdp-video-carousel-module__outer, [class*="showcase-module__root"]';
+  const MOVIE_CATALOGUE_BRANDING = '.brand-selection-branding-storefront-showcase-module__root';
+  const MOVIE_CATALOGUE_MARK = 'data-rtst-catalogue-hide';
+  const MOVIE_CATALOGUE_TITLE = '[id^="cardTitle"], .wdp-card-vertical-module__card-v2-title, [class*="card-description-module__title"], [data-testid*="card-title" i], [data-testid*="video-title" i]';
+  let movieCatalogueObserverMode = false;
+  const movieCataloguePaidKeys = new Set();
+  let movieCatalogueInitialResources = null;
   let nativeMovieRatings = null;
   let nativeMovieRatingTimer = null;
   let movieRatingIndex = { batches: null, keys: new Map() };
@@ -1765,6 +1781,11 @@
         const pageUrl = playback ? location.href : '';
         const response = await nativeFetch.apply(this, arguments);
 
+        // Пассивно читаем копию только ответов витрин. Не ждём её
+        // обработки перед возвратом оригинального ответа приложению.
+        if (response.ok && movieCatalogueMetadataUrl(url)) {
+          try { response.clone().json().then(movieCatalogueObserveMetadata).catch(() => {}); } catch (e) {}
+        }
         if (!playback || !response.ok) return response;
         rememberPlaybackContext(url, pageUrl);
         if (!isStripEnabled()) return response;
@@ -1823,8 +1844,9 @@
         const requestUrl = getRequestUrl(url);
         registerAdRequest(requestUrl, 'xhr');
         const result = nativeOpen.apply(this, arguments);
-        if (isPlayOptionsUrl(requestUrl)) {
-          playbackRequests.set(this, { url: requestUrl, pageUrl: location.href, restore: [] });
+        const catalogue = movieCatalogueMetadataUrl(requestUrl);
+        if (isPlayOptionsUrl(requestUrl) || catalogue) {
+          playbackRequests.set(this, { url: requestUrl, pageUrl: location.href, catalogue, restore: [] });
         }
         return result;
       };
@@ -1844,6 +1866,15 @@
           if (xhr.readyState !== 4) return;
           detach();
           if (xhr.status < 200 || xhr.status >= 300) return;
+          if (request.catalogue) {
+            try {
+              if (movieCatalogueMetadataUrl(request.url)) {
+                if (xhr.responseType === 'json') movieCatalogueObserveMetadata(xhr.response);
+                else if (!xhr.responseType || xhr.responseType === 'text') movieCatalogueObserveMetadata(JSON.parse(xhr.responseText || 'null'));
+              }
+            } catch (e) {}
+            return;
+          }
           rememberPlaybackContext(request.url, request.pageUrl);
           if (!isStripEnabled()) return;
           markSeen();
@@ -3923,12 +3954,30 @@
         display: none !important;
       }
 
-      /* Брендированные витрины — промо-блоки. Скрываем весь внешний section
-         для разметки RUTUBE с логотипом, фоном и галереей внутри root. */
-      html[data-rtst-clean-chrome="1"] .brand-selection-branding-storefront-showcase-module__root {
+      /* Скрываем весь слот/полку, а не только бейдж или содержимое карточки.
+         Метки действуют лишь в кино-каталоге и не участвуют в личном ЧС. */
+      html[data-rtst-enabled="1"][data-rtst-movies-catalogue="1"][data-rtst-hide-subscription-videos="1"] :is([data-rtst-catalogue-hide="paid"], [data-rtst-catalogue-hide="paid-shelf"],
+        section[aria-label="RUTUBE x START" i], section[aria-label="RUTUBE × START" i],
+        section[aria-label="Галерея RUTUBE x START" i], section[aria-label="Галерея RUTUBE × START" i],
+        section[aria-label="RUTUBE x PREMIER" i], section[aria-label="RUTUBE × PREMIER" i],
+        section[aria-label="Галерея RUTUBE x PREMIER" i], section[aria-label="Галерея RUTUBE × PREMIER" i],
+        section[aria-label="Новое в подписке" i], section[aria-label="Галерея Новое в подписке" i]),
+      html[data-rtst-enabled="1"][data-rtst-movies-catalogue="1"][data-rtst-clean-chrome="1"] :is([data-rtst-catalogue-hide="promo"],
+        section[aria-label="Баннер Премьер" i], section[aria-label="Онлайн-кинотеатры" i]),
+      html[data-rtst-enabled="1"][data-rtst-movies-catalogue="1"][data-rtst-hide-shorts="1"] :is([data-rtst-catalogue-hide="review"], section[aria-label="Короткие обзоры" i], section[aria-label="Короткие кинообзоры" i], section[aria-label="Галерея Короткие обзоры" i], section[aria-label="Галерея Короткие кинообзоры" i]) {
         display: none !important;
       }
-      html[data-rtst-clean-chrome="1"] section:has(> .brand-selection-branding-storefront-showcase-module__root) {
+
+      /* В кино-каталоге оформление витрины не является признаком рекламы:
+         например, «Памяти Клинта Иствуда» — обычные фильмы. */
+      html[data-rtst-clean-chrome="1"]:not([data-rtst-movies-catalogue="1"]) .brand-selection-branding-storefront-showcase-module__root,
+      html[data-rtst-clean-chrome="1"]:not([data-rtst-movies-catalogue="1"]) section:has(> .brand-selection-branding-storefront-showcase-module__root) {
+        display: none !important;
+      }
+
+      /* На странице фильмов карусель помещена в отдельную обёртку.
+         Не оставляем её пустой после штатного скрытия промослайдера. */
+      html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"][data-rtst-movies-catalogue="1"] .wdp-carousel-module__carousel-wrapper:has(> .wdp-slider-module__root:only-child img[src*="/promoitem/"]) {
         display: none !important;
       }
 
@@ -4979,6 +5028,25 @@
         .rtst-actions.rtst-backup-actions .rtst-icon-actions .rtst-title-icon-btn { flex: 0 0 44px !important; width: 44px !important; min-width: 44px !important; max-width: 44px !important; height: 44px !important; min-height: 44px !important; max-height: 44px !important; padding: 0 !important; }
       }
 
+      /* Личные списки: иконки и чекбокс на одной оси, с переносом на узком экране. */
+      .rtst-actions.rtst-backup-actions .rtst-backup-bottom {
+        display: flex !important; flex: 1 0 100% !important;
+        align-items: center !important; justify-content: space-between !important;
+        flex-wrap: wrap !important; gap: 6px 10px !important; min-width: 0 !important;
+      }
+      .rtst-actions.rtst-backup-actions .rtst-backup-bottom > .rtst-icon-actions {
+        width: auto !important; flex: 0 0 auto !important; justify-content: flex-start !important;
+      }
+      .rtst-modal .rtst-backup-bottom > .rtst-whitelist-only-row {
+        flex: 1 1 90px !important; width: auto !important; min-width: 90px !important;
+        min-height: 0 !important; margin: 0 !important;
+      }
+      .rtst-modal .rtst-whitelist-only-row > label { width: auto !important; margin-left: auto !important; }
+      @media (max-width: 680px) {
+        .rtst-modal .rtst-backup-bottom > .rtst-whitelist-only-row { min-height: 44px !important; }
+        .rtst-modal .rtst-whitelist-only-row > label { font-size: 13px !important; }
+      }
+
     `;
 
     const inject = () => {
@@ -5014,6 +5082,7 @@
     const cleanChromeOn = Boolean(settings.cleanRutubeChrome);
     root.dataset.rtstCleanChrome = (settings.enabled && cleanChromeOn) ? '1' : '0';
     root.dataset.rtstHideShorts = (settings.enabled && settings.hideShorts) ? '1' : '0';
+    root.dataset.rtstHideSubscriptionVideos = (settings.enabled && settings.hideSubscriptionVideos) ? '1' : '0';
     root.dataset.rtstCleanWatch = (settings.enabled && settings.cleanWatchPage) ? '1' : '0';
     root.dataset.rtstStripPlayerAds = (settings.enabled && settings.stripPlayerAds !== false) ? '1' : '0';
     root.dataset.rtstUnlockContextMenu = (settings.enabled && settings.unlockContextMenu !== false) ? '1' : '0';
@@ -5267,6 +5336,8 @@
     if (hideMenu) hideMenu.checked = Boolean(settings.cleanRutubeChrome);
     const hideShorts = document.getElementById('rtst-hide-shorts');
     if (hideShorts) hideShorts.checked = Boolean(settings.hideShorts);
+    const hideSubscriptionVideos = document.getElementById('rtst-hide-subscription-videos');
+    if (hideSubscriptionVideos) hideSubscriptionVideos.checked = Boolean(settings.hideSubscriptionVideos);
     const voiceAdsToggle = document.getElementById('rtst-mark-voice-ads');
     if (voiceAdsToggle) voiceAdsToggle.checked = settings.markVoiceAds !== false;
     const dimSearchTrashToggle = document.getElementById('rtst-dim-search-trash');
@@ -5492,7 +5563,7 @@
       }
       const controls = {
         'rtst-show-hidden': 'showHidden', 'rtst-hide-menu': 'cleanRutubeChrome',
-        'rtst-hide-shorts': 'hideShorts', 'rtst-dim-search-trash': 'dimSearchTrash',
+        'rtst-hide-shorts': 'hideShorts', 'rtst-hide-subscription-videos': 'hideSubscriptionVideos', 'rtst-dim-search-trash': 'dimSearchTrash',
         'rtst-mark-voice-ads': 'markVoiceAds', 'rtst-show-movie-ratings': 'showMovieRatings',
         'rtst-mark-watched': 'markWatchedVideos', 'rtst-personal-home-toggle': 'personalHome',
         'rtst-hide-watched-personal-home': 'hideWatchedPersonalHome', 'rtst-series-navigator': 'seriesNavigator',
@@ -5704,7 +5775,8 @@
             <div class="rtst-section-title">Лента и меню</div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-show-hidden"> показывать скрытые ЧС карточки полупрозрачными</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-menu"> очищать меню, шапку, промо, опросы и подсказки</label></div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-shorts"> скрывать Shorts, их вкладки и подборки</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-subscription-videos"> скрывать видео и сериалы по подписке в «Кино и сериалы»</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-shorts"> скрывать Shorts, их вкладки, подборки и короткие обзоры в кино-каталоге</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-dim-search-trash"> приглушать подозрительные результаты штатного поиска</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-mark-voice-ads"> отмечать признаки рекламы в описании и понижать приоритет</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-mark-watched"> запоминать прогресс и отмечать просмотренное</label></div>
@@ -5778,15 +5850,17 @@
               <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="channels" title="Открыть ЧС каналов">Каналы ЧС <span class="rtst-count" id="rtst-channel-count"></span></button>
               <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="words" title="Открыть ЧС фраз">Фразы ЧС <span class="rtst-count" id="rtst-word-count"></span></button>
               <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="allowed" title="Открыть белый список каналов">Белый список <span class="rtst-count" id="rtst-allowed-count"></span></button>
-              <div class="rtst-icon-actions" aria-label="Импорт, экспорт и очистка списков">
-                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="export-settings" title="Экспортировать настройки, списки и оценки (без истории просмотра)" aria-label="Экспортировать настройки, списки и оценки (без истории просмотра)">${rtstTablerIconSvg('download')}</button>
-                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="import-settings" title="Импортировать настройки, списки и оценки" aria-label="Импортировать настройки, списки и оценки">${rtstTablerIconSvg('upload')}</button>
-                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn rtst-danger" data-rtst-action="reset-user" title="Очистить все личные списки (включая белый)" aria-label="Очистить все личные списки (включая белый)">${rtstTablerIconSvg('trash-x')}</button>
-				<button type="button" class="rtst-title-icon-btn" data-rtst-action="reset-view-history" title="Очистить историю просмотров" aria-label="Очистить историю просмотров">${rtstTablerIconSvg('history-off')}</button>
+              <div class="rtst-backup-bottom">
+                <div class="rtst-icon-actions" aria-label="Импорт, экспорт и очистка списков">
+                  <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="export-settings" title="Экспортировать настройки, списки и оценки (без истории просмотра)" aria-label="Экспортировать настройки, списки и оценки (без истории просмотра)">${rtstTablerIconSvg('download')}</button>
+                  <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="import-settings" title="Импортировать настройки, списки и оценки" aria-label="Импортировать настройки, списки и оценки">${rtstTablerIconSvg('upload')}</button>
+                  <button type="button" class="rtst-mini-btn rtst-mini-icon-btn rtst-danger" data-rtst-action="reset-user" title="Очистить все личные списки (включая белый)" aria-label="Очистить все личные списки (включая белый)">${rtstTablerIconSvg('trash-x')}</button>
+                  <button type="button" class="rtst-title-icon-btn" data-rtst-action="reset-view-history" title="Очистить историю просмотров" aria-label="Очистить историю просмотров">${rtstTablerIconSvg('history-off')}</button>
+                </div>
+                <div class="rtst-row rtst-whitelist-only-row"><label><input type="checkbox" id="rtst-whitelist-only"${settings.userAllowedChannels.length ? '' : ' disabled'}${whitelistOnlyActive() ? ' checked' : ''}> Только белый список</label></div>
               </div>
               <input type="file" id="rtst-import-file" accept="application/json,.json">
             </div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-whitelist-only"${settings.userAllowedChannels.length ? '' : ' disabled'}${whitelistOnlyActive() ? ' checked' : ''}> Только белый список</label></div>
           </div>
 
           <div class="rtst-section">
@@ -9258,7 +9332,7 @@
       app: 'RUTUBE Sans TV', version: UI_VERSION, exportedAt: new Date().toISOString(),
       settings: {
         showHidden: settings.showHidden, hideSideMenuPolitics: settings.cleanRutubeChrome,
-        hideShorts: settings.hideShorts, cleanRutubeChrome: settings.cleanRutubeChrome,
+        hideShorts: settings.hideShorts, hideSubscriptionVideos: settings.hideSubscriptionVideos, cleanRutubeChrome: settings.cleanRutubeChrome,
         cleanWatchPage: settings.cleanWatchPage, disableAutoplay: settings.disableAutoplay, hideComments: settings.hideComments,
         hideVideoInfo: settings.hideVideoInfo, stripPlayerAds: settings.stripPlayerAds, unlockContextMenu: settings.unlockContextMenu, swipeVideoVolume: settings.swipeVideoVolume, autoFullscreenOnRotate: settings.autoFullscreenOnRotate, hideVpnPopup: settings.hideVpnPopup, dimSearchTrash: settings.dimSearchTrash, markWatchedVideos: settings.markWatchedVideos, seriesNavigator: settings.seriesNavigator, personalHome: settings.personalHome, hideWatchedPersonalHome: settings.hideWatchedPersonalHome,
         useCommunityFilter: settings.useCommunityFilter, contributeCommunitySignals: settings.contributeCommunitySignals, showMovieRatings: settings.showMovieRatings, markVoiceAds: settings.markVoiceAds,
@@ -9365,6 +9439,7 @@
   function clearAllMarks() {
     clearNativeSearchNotice();
     clearNativeSearchVoiceAds(document);
+    document.querySelectorAll('[' + MOVIE_CATALOGUE_MARK + ']').forEach(el => el.removeAttribute(MOVIE_CATALOGUE_MARK));
     if (!settings.enabled || settings.seriesNavigator === false || !isVideoPage()) removeSeriesNavigator();
     if (!settings.enabled || !settings.cleanRutubeChrome) restorePrimaryMenu();
     document.querySelectorAll('.rtst-hidden,.rtst-dim,.rtst-chrome-hidden,.rtst-view-hidden,.rtst-player-ad-hidden,.rtst-showcase-banner-hidden,.rtst-search-trash,.rtst-search-shorts-hidden,[data-rtst-search-trash="1"],[data-rtst-search-shorts="1"]').forEach((el) => {
@@ -10374,6 +10449,7 @@
       // Раньше после clearAllMarks() следовала ещё одна пауза, и именно в ней
       // интерфейс RUTUBE успевал остаться полностью «неочищенным».
       clearAllMarks();
+      if (observer && movieCatalogueObserverMode !== isMoviesSerialsPage()) installDomObserver();
       pendingManualMarkReset = false;
       requestFullCardScan();
       suspendScanUntil = 0;
@@ -10404,6 +10480,7 @@
 
     if (!settings.enabled) { removePersonalHome(); clearAllMarks(); return; }
 
+    cleanMovieCatalogueContent();
     syncMovieRatingSurfaces();
     addHomeButtonNearSubscribe();
     syncNativeVideoReactionButtons();
@@ -12576,6 +12653,304 @@
     for (const obsolete of previous) obsolete.removeAttribute('data-rtst-mobile-top-tabs');
   }
 
+  // Используем только уже полученные метаданные каталога, не обращаясь
+  // к API дополнительно и не меняя ответы или состояние приложения.
+  function movieCatalogueMetadataUrl(value) {
+    if (!settings.enabled || !isMoviesSerialsPage()) return false;
+    try {
+      const u = new URL(value, location.href);
+      return u.origin === location.origin && /^\/api\/(?:tags\/video\/|feeds\/cardgroup\/|v2\/video\/recommendation\/main\/|metainfo\/tv\/|v1\/feeds\/promogroup\/)/i.test(u.pathname);
+    } catch (e) { return false; }
+  }
+
+  function movieCataloguePartnerTitle(value) {
+    // Только точный суффикс после вертикальной черты, никогда не вхождение
+    // бренда в текст фильма. START и PREMIER в фирменном верхнем регистре:
+    // «Название | Start» может быть обычным оригинальным названием.
+    const match = String(value || '').trim().match(/^(.+)[|｜]\s*([^|｜]+)$/);
+    if (!match || !match[1].trim()) return false;
+    const suffix = match[2].trim();
+    return /^(?:START|PREMIER)$/.test(suffix) ||
+      /^(?:кинопоиск(?: hd)?|кион|kion|иви|ivi|viju|okko|wink|амедиатека|amediateka|more\.tv)$/i.test(suffix);
+  }
+
+  function movieCatalogueMediaKeyFromUrl(value) {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    try {
+      const u = new URL(value, location.href);
+      if (!/(^|\.)rutube\.ru$/i.test(u.hostname)) return '';
+      const id = extractRutubeVideoIdFromUrl(u.href);
+      if (id) return 'video:' + id.toLowerCase();
+      // У сериалов отдельные числовые адреса; не путать с ID канала.
+      if (/^\/(?:plst|metainfo(?:\/tv)?|movie|series)\/[^/]+\/?$/i.test(u.pathname)) return u.pathname.replace(/\/$/, '');
+    } catch (e) {}
+    return '';
+  }
+
+  function movieCatalogueMetadataKey(item) {
+    const key = movieCatalogueMediaKeyFromUrl(item.video_url || item.absolute_url);
+    if (key) return key;
+    // Некоторые API видео возвращают только строковый video_id. Без
+    // достоверного URL числовой id сериала или канала не интерпретируем.
+    if (typeof item.id === 'string' && looksLikeRutubeVideoId(item.id)) return 'video:' + item.id.toLowerCase();
+    return '';
+  }
+
+  function movieCatalogueRememberMetadata(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    // Ограничиваем объём работы и памяти, в том числе у длинных лент.
+    const queue = [payload], seen = new WeakSet();
+    let changed = false, visited = 0;
+    while (queue.length && visited < 30000) {
+      const item = queue.pop();
+      if (!item || typeof item !== 'object' || seen.has(item)) continue;
+      seen.add(item);
+      visited++;
+      if (!Array.isArray(item)) {
+        const codes = item.common_subscription_product_codes;
+        const paid = item.is_paid === true ||
+          (Array.isArray(codes) && codes.some(code => typeof code === 'string' && code.trim())) ||
+          movieCataloguePartnerTitle(item.title || item.name);
+        if (paid || Array.isArray(codes)) {
+          const key = movieCatalogueMetadataKey(item);
+          if (key && paid && !movieCataloguePaidKeys.has(key)) {
+            movieCataloguePaidKeys.add(key);
+            if (movieCataloguePaidKeys.size > 5000) movieCataloguePaidKeys.delete(movieCataloguePaidKeys.values().next().value);
+            changed = true;
+          } else if (key && !paid && movieCataloguePaidKeys.delete(key)) changed = true;
+        }
+      }
+      // Обходим только структуры объектов/массивов. Текст, HTML и адреса
+      // карточек не парсим и не сохраняем.
+      const nested = Array.isArray(item) ? item : Object.values(item);
+      for (let i = nested.length - 1; i >= 0 && queue.length < 30000; i--) {
+        if (nested[i] && typeof nested[i] === 'object') queue.push(nested[i]);
+      }
+    }
+    return changed;
+  }
+
+  function movieCatalogueReadInitialMetadata() {
+    try {
+      const resources = window.reduxState?.feed?.resources;
+      if (!Array.isArray(resources) || resources === movieCatalogueInitialResources) return;
+      movieCatalogueInitialResources = resources;
+      movieCatalogueRememberMetadata(resources);
+    } catch (e) {}
+  }
+
+  function movieCatalogueObserveMetadata(payload) {
+    if (!settings.enabled || !isMoviesSerialsPage()) return;
+    movieCatalogueReadInitialMetadata();
+    if (movieCatalogueRememberMetadata(payload) && settings.hideSubscriptionVideos) scheduleScan('catalogue-metadata', 120);
+  }
+
+  function movieCatalogueSafeNode(el) {
+    return Boolean(el && el.matches && !el.matches('html,body,main,header,nav,footer,aside,[role="main"],[role="tablist"],[role="tabpanel"]') &&
+      !isRtstUiElement(el) && !el.closest('header,nav,footer,aside,[role="tablist"]'));
+  }
+
+  function movieCatalogueMediaKeys(el, cache) {
+    if (cache?.has(el)) return cache.get(el);
+    const keys = new Set();
+    if (!el || !el.querySelectorAll) return keys;
+    const links = Array.from(el.querySelectorAll('a[href]'));
+    if (el.matches('a[href]')) links.unshift(el);
+    for (const link of links) {
+      const key = movieCatalogueMediaKeyFromUrl(link.getAttribute('href'));
+      if (key) keys.add(key);
+    }
+    if (cache) cache.set(el, keys);
+    return keys;
+  }
+
+  function movieCatalogueCardTarget(marker, cache) {
+    // Только настоящий медиаслот. Не скрываем секцию, сетку, соседние карточки
+    // или переход на подписку канала. У responsive-дублей ID видео один и тот же.
+    const card = marker.closest(MOVIE_CATALOGUE_CARD);
+    const slot = marker.closest(MOVIE_CATALOGUE_SLOT);
+    const inner = card || slot;
+    if (!movieCatalogueSafeNode(inner) || movieCatalogueMediaKeys(inner, cache).size !== 1) return null;
+    if (slot && slot.contains(inner) && movieCatalogueSafeNode(slot) && movieCatalogueMediaKeys(slot, cache).size === 1) return slot;
+    return inner;
+  }
+
+  function movieCatalogueIsPaidBadge(el) {
+    if (!movieCatalogueSafeNode(el)) return false;
+    const semantic = [
+      el.getAttribute('class'), el.getAttribute('data-testid'), el.getAttribute('id'),
+      el.getAttribute('src'), el.getAttribute('href'), el.getAttribute('xlink:href')
+    ].filter(Boolean).join(' ');
+    // Не реагируем на заголовок фильма, название канала или описание.
+    if (el.closest(MOVIE_CATALOGUE_TITLE + ', [class*="__title" i], h1,h2,h3,h4,h5,h6')) return false;
+    if (el.closest('button:not([class*="badge" i])')) return false;
+    const link = el.closest('a[href]');
+    if (link && link.matches('a[href*="/channel/"], a[href*="/video/person/"], a[href*="/u/"]')) return false;
+    const explicit = /(?:paid[-_ ]?subscription|subscription[-_ ]?badge|badge[-_ ]?subscription|subscription[-_ ]?label|paid[-_ ]?badge|badge[-_ ]?paid)/i.test(semantic);
+    if (explicit && (el.matches('img,svg,use') || /badge|label|sticker|pill/i.test(semantic))) return true;
+    if (link && !link.matches('[class*="poster" i],[class*="thumbnail" i],a.wdp-card-vertical-module__card-v2') &&
+        !/badge|sticker|label|pill/i.test(semantic)) return false;
+
+    const text = el.children.length && !/badge|label|sticker|pill/i.test(semantic) ? '' : normalize(el.textContent);
+    const labels = [text, el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('alt')].map(normalize);
+    // «Подписка» сама по себе неоднозначна; допустима только на бейдже.
+    return labels.some(label => /^(?:доступно |доступен |доступна |смотреть |только )?по подписке$/.test(label) ||
+      (label === 'подписка' && /badge|sticker|pill|label/i.test(semantic)));
+  }
+
+  function movieCatalogueReviewLabel(value) {
+    return /^(?:(?:галерея|подборка) )?(?:короткие обзоры|короткие кинообзоры)$/.test(normalize(value));
+  }
+
+  function movieCataloguePartnerLabel(value) {
+    // Промо и витрина переходов в онлайн-кинотеатры — интерфейс.
+    return /^(?:(?:галерея|подборка) )?(?:баннер (?:premier|премьер)|онлайн-кинотеатр (?:premier|премьер)|онлайн-кинотеатры)$/.test(normalize(value));
+  }
+
+  function movieCatalogueSubscriptionShelfLabel(value) {
+    // Полки именно с подписочным контентом подчиняются новому чекбоксу.
+    return /^(?:(?:галерея|подборка) )?(?:(?:популярное в подписке )?rutube\s*[xх×]\s*(?:start|premier|премьер|kion|кион|ivi|иви|viju|кинопоиск)|новое в подписке)$/.test(normalize(value));
+  }
+
+  function movieCatalogueNamedShelf(heading, matchesLabel) {
+    if (!movieCatalogueSafeNode(heading) || heading.closest(MOVIE_CATALOGUE_CARD)) return null;
+    if (![heading.getAttribute('aria-label'), heading.textContent].some(matchesLabel)) return null;
+    const shelf = movieCatalogueShelfTarget(heading);
+    if (!shelf) return null;
+    // Явная метка полки имеет приоритет; иначе не скрываем контейнер,
+    // который объединяет несколько независимых разделов.
+    if (shelf.querySelector('section') && !matchesLabel(shelf.getAttribute('aria-label'))) return null;
+    return shelf;
+  }
+
+  function movieCatalogueShelfTarget(el) {
+    let shelf = el.closest(MOVIE_CATALOGUE_SHELF);
+    if (!movieCatalogueSafeNode(shelf)) return null;
+    // Поднимаемся через одиночную внешнюю обёртку витрины, но не через
+    // основной контейнер ленты, соседние секции и панели вкладок.
+    for (let i = 0; i < 3; i++) {
+      const parent = shelf.parentElement;
+      if (!movieCatalogueSafeNode(parent) || !parent.matches('div, section')) break;
+      // Фактическая структура: section «Галерея X» внутри showcase
+      // с заголовком и внешнего section «X». Не оставляем пустую шапку.
+      const galleryLabel = normalize(shelf.getAttribute('aria-label'));
+      const label = galleryLabel.startsWith('галерея ') ? galleryLabel.slice(8) : '';
+      const namedOuter = label ? shelf.parentElement?.closest('section[aria-label]') : null;
+      if (movieCatalogueSafeNode(namedOuter) && normalize(namedOuter.getAttribute('aria-label')) === label &&
+          [...namedOuter.querySelectorAll('section')].every(node => node === shelf || shelf.contains(node))) {
+        shelf = namedOuter;
+        continue;
+      }
+      if (parent.children.length !== 1) break;
+      if (parent.matches(MOVIE_CATALOGUE_SHELF)) shelf = parent;
+      else {
+        // Промо часто обёрнуто дополнительным div. Перешагиваем его только
+        // если сам div — единственное содержимое ближайшей полки.
+        const outer = parent.parentElement;
+        if (!movieCatalogueSafeNode(outer) || !outer.matches(MOVIE_CATALOGUE_SHELF) || outer.children.length !== 1) break;
+        shelf = outer;
+      }
+    }
+    return shelf;
+  }
+
+  function movieCataloguePromoMarker(el) {
+    if (!movieCatalogueSafeNode(el)) return false;
+    // Брендирование бывает тематическим, а не рекламным.
+    const label = normalize(el.getAttribute('aria-label'));
+    if (movieCataloguePartnerLabel(label)) return true;
+    if (/^(?:(?:галерея|подборка) )?(?:реклама|промо|промобаннер) (?:онлайн-кинотеатра )?(?:premier|премьер)$/.test(label)) return true;
+    // Название PREMIER само по себе не доказательство рекламы. Ищем
+    // ссылку кинотеатра только внутри промо/баннера, а не во всех карточках.
+    const banner = el.matches('[class*="banner" i], [class*="promo" i], .wdp-slider-module__root');
+    if (!banner && !/^(?:(?:галерея|подборка) )?(?:premier|премьер|реклама|промобаннер)$/.test(label)) return false;
+    return Boolean(el.querySelector('a[href*="premier.one" i], a[href*="/feeds/premier/" i], img[alt="PREMIER" i], img[alt="Премьер" i]'));
+  }
+
+  function cleanMovieCatalogueContent() {
+    // Не используем классы личного ЧС: скрытие подписки/промо не является
+    // оценкой фильма или канала. React-узлы не удаляем и не перемещаем.
+    const previous = new Set(document.querySelectorAll('[' + MOVIE_CATALOGUE_MARK + ']'));
+    const marks = new Map(), cache = new WeakMap();
+    const mark = (el, kind) => { if (movieCatalogueSafeNode(el)) marks.set(el, kind); };
+    if (settings.enabled && isMoviesSerialsPage()) {
+      if (settings.hideSubscriptionVideos) {
+        // Бейдж может быть текстом, пиктограммой, aria-label или title.
+        const roots = document.querySelectorAll(MOVIE_CATALOGUE_CARD + ', ' + MOVIE_CATALOGUE_SLOT);
+        movieCatalogueReadInitialMetadata();
+        const tested = new Set();
+        for (const root of roots) {
+          if (!movieCatalogueSafeNode(root)) continue;
+          const keys = movieCatalogueMediaKeys(root, cache);
+          if (!keys.size) continue;
+          // RUTUBE отмечает подписочные фильмы кодами продуктов даже
+          // при is_paid:false и до появления визуального бейджа.
+          if (keys.size === 1 && [...keys].some(key => movieCataloguePaidKeys.has(key))) {
+            mark(movieCatalogueCardTarget(root, cache), 'paid');
+          }
+          // Независимая проверка именно заголовка карточки; работает и
+          // без reduxState/API, включая ленивую загрузку и SSR.
+          for (const title of root.querySelectorAll(MOVIE_CATALOGUE_TITLE)) {
+            const link = title.closest('a[href]');
+            if (link && !movieCatalogueMediaKeyFromUrl(link.getAttribute('href'))) continue;
+            if (movieCataloguePartnerTitle(title.textContent)) mark(movieCatalogueCardTarget(title, cache), 'paid');
+          }
+          for (const badge of root.querySelectorAll('span,p,div,img,svg,use,[aria-label],[title],[data-testid*="badge" i]')) {
+            if (tested.has(badge)) continue;
+            tested.add(badge);
+            if (!movieCatalogueIsPaidBadge(badge)) continue;
+            const target = movieCatalogueCardTarget(badge, cache);
+            if (target) mark(target, 'paid');
+          }
+        }
+        // Спрятать полностью платную подборку, оставив в смешанной бесплатные карточки.
+        for (const shelf of document.querySelectorAll(MOVIE_CATALOGUE_SHELF)) {
+          if (!movieCatalogueSafeNode(shelf) || shelf.querySelector('section, [role="tablist"], [role="tabpanel"], [aria-busy="true"], [class*="card-skeleton" i]')) continue;
+          const candidates = [...shelf.querySelectorAll(MOVIE_CATALOGUE_CARD + ', ' + MOVIE_CATALOGUE_SLOT)];
+          // Не скрываем полку, если в ней есть карточка канала или другая
+          // ссылка на объект, который не удалось квалифицировать как медиа.
+          if (candidates.some(card => !movieCatalogueMediaKeys(card, cache).size &&
+              (card.matches('a[href]') || card.querySelector('a[href]')))) continue;
+          const cards = candidates.filter(card => movieCatalogueMediaKeys(card, cache).size === 1);
+          if (!cards.length || !cards.every(card => {
+            for (let node = card; node && node !== shelf; node = node.parentElement) if (marks.get(node) === 'paid') return true;
+            return false;
+          })) continue;
+          const all = movieCatalogueMediaKeys(shelf, cache);
+          const paid = new Set(cards.flatMap(card => [...movieCatalogueMediaKeys(card, cache)]));
+          if (all.size && [...all].every(key => paid.has(key))) mark(movieCatalogueShelfTarget(shelf) || shelf, 'paid-shelf');
+        }
+      }
+      if (settings.cleanRutubeChrome) {
+        const promos = MOVIE_CATALOGUE_BRANDING + ', section[aria-label], [class*="banner" i], [class*="promo" i], .wdp-slider-module__root';
+        for (const promo of document.querySelectorAll(promos)) {
+          if (!movieCataloguePromoMarker(promo) || promo.closest(MOVIE_CATALOGUE_CARD) || promo.querySelector('main,[role="main"],[role="tablist"],section section')) continue;
+          // Не принимаем весь раздел с обычными фильмами за рекламу.
+          const branding = promo.matches(MOVIE_CATALOGUE_BRANDING);
+          const hasMedia = movieCatalogueMediaKeys(promo, cache).size > 0;
+          if (!branding && hasMedia) continue;
+          const shelf = movieCatalogueShelfTarget(promo);
+          const target = shelf && (shelf === promo || !movieCatalogueMediaKeys(shelf, cache).size ||
+            (branding && shelf.children.length === 1)) ? shelf : promo;
+          mark(target, 'promo');
+        }
+      }
+      if (settings.hideShorts || settings.cleanRutubeChrome || settings.hideSubscriptionVideos) {
+        const headings = 'section[aria-label],h1,h2,h3,h4,h5,h6,[role="heading"],[class*="__title"],[class*="__heading"],[class*="__header"]';
+        for (const heading of document.querySelectorAll(headings)) {
+          if (settings.cleanRutubeChrome) mark(movieCatalogueNamedShelf(heading, movieCataloguePartnerLabel), 'promo');
+          if (settings.hideSubscriptionVideos) mark(movieCatalogueNamedShelf(heading, movieCatalogueSubscriptionShelfLabel), 'paid-shelf');
+          if (settings.hideShorts) mark(movieCatalogueNamedShelf(heading, movieCatalogueReviewLabel), 'review');
+        }
+      }
+    }
+    for (const [el, kind] of marks) {
+      previous.delete(el);
+      if (el.getAttribute(MOVIE_CATALOGUE_MARK) !== kind) el.setAttribute(MOVIE_CATALOGUE_MARK, kind);
+    }
+    for (const obsolete of previous) obsolete.removeAttribute(MOVIE_CATALOGUE_MARK);
+  }
+
   function cleanMovieCatalogueTabs() {
     // Распознаём нужный tablist по трём штатным вкладкам, а не по ID,
     // версии CSS-модулей или именам сегодняшних онлайн-кинотеатров.
@@ -13205,6 +13580,14 @@
   function mutationTouchesRutubeContent(mutations) {
     for (const mutation of mutations) {
       if (cardMutationTarget(mutation)) return true;
+      if (movieCatalogueObserverMode && mutation) {
+        const target = mutation.target?.nodeType === 1 ? mutation.target : mutation.target?.parentElement;
+        if (target && movieCatalogueSafeNode(target) &&
+            target.closest(MOVIE_CATALOGUE_CARD + ', ' + MOVIE_CATALOGUE_SLOT + ', ' + MOVIE_CATALOGUE_SHELF)) {
+          if (mutation.type === 'characterData' || mutation.type === 'attributes' ||
+              (mutation.type === 'childList' && [...mutation.addedNodes, ...mutation.removedNodes].some(node => node.nodeType === 3))) return true;
+        }
+      }
       if (!mutation || mutation.type !== 'childList') continue;
       // React может удалить только нашу строку, а обычный фильтр мутаций
       // намеренно игнорирует собственные элементы. Восстанавливаем меню
@@ -13243,7 +13626,10 @@
       scheduleScan('mutation', 140);
     });
 
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+    movieCatalogueObserverMode = isMoviesSerialsPage();
+    observer.observe(root, { childList: true, subtree: true, attributes: true,
+      ...(movieCatalogueObserverMode ? { characterData: true, attributeFilter: ['href', 'aria-label', 'title', 'alt', 'data-testid'] } : { attributeFilter: ['href'] })
+    });
   }
 
   function installRouteWatcher() {
