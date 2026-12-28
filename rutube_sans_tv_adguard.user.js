@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.10
+// @version      1.6.19
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.10';
+  const UI_VERSION = '1.6.19';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -102,16 +102,18 @@
     'лучшие моменты', 'перезалив', 'перезалито'
   ];
 
+  const PLAYER_QUALITY_OPTIONS = ['default', 'auto', '2160', '1440', '1080', '720', '480', '360', '240', '144'];
   const SETTINGS_DEFAULTS = {
     enabled: true, showHidden: false, hideSideMenuPolitics: true, hideShorts: true,
     cleanRutubeChrome: true, cleanWatchPage: true, disableAutoplay: true, hideComments: false, hideVideoInfo: false,
     stripPlayerAds: true, unlockContextMenu: true, swipeVideoVolume: true, autoFullscreenOnRotate: false, hideVpnPopup: true, dimSearchTrash: true, markWatchedVideos: true, seriesNavigator: true, personalHome: true, hideWatchedPersonalHome: true,
-    useCommunityFilter: false, contributeCommunitySignals: true,
-    performanceMode: 'auto',
-    blockedChannels: DEFAULT_BLOCKED_CHANNELS, blockedWords: DEFAULT_BLOCKED_WORDS, userChannels: [], userWords: []
+    useCommunityFilter: false, contributeCommunitySignals: true, showMovieRatings: true, markVoiceAds: true,
+    performanceMode: 'auto', preferredVideoQuality: 'default',
+    blockedChannels: DEFAULT_BLOCKED_CHANNELS, blockedWords: DEFAULT_BLOCKED_WORDS, userChannels: [], userWords: [], userAllowedChannels: [], whitelistOnly: false
   };
 
   let settings = loadSettings();
+  let preferredQualityController = null;
 
   // Режим производительности не отключает функции Рутубочиста. Он меняет
   // только расписание несрочных обходов и размер порций при большом числе карточек.
@@ -393,7 +395,7 @@
   const PERSONAL_HOME_REFRESH_MS = 12 * 60 * 1000;
   const PERSONAL_HOME_RENDER_CACHE_KEY = 'rtstPersonalHomeRenderCache:v1';
   const PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY = 'rtstPersonalHomeRenderCacheDirty:v1';
-  const PERSONAL_HOME_RENDER_CACHE_SCHEMA = 3;
+  const PERSONAL_HOME_RENDER_CACHE_SCHEMA = 4;
   const PERSONAL_HOME_RENDER_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   const PERSONAL_HOME_RENDER_CACHE_MAX_HTML = 1500 * 1024;
   const PERSONAL_HOME_HISTORY_SEEDS = 8;
@@ -401,6 +403,9 @@
   const PERSONAL_HOME_FEED_RESOURCES = 6;
   const PERSONAL_HOME_CONTINUE_HIDDEN_PREFIX = 'rtstPersonalHomeContinueHidden:v1:';
   const PERSONAL_HOME_EMPTY_HTML = '<div class="rtst-ph-empty">Пока недостаточно данных для персональной ленты. Несколько просмотров и оценок это исправят.</div>';
+  function personalHomeEmptyHtml() {
+    return whitelistOnlyActive() ? '<div class="rtst-ph-empty">Среди полученных видео нет подходящих видео каналов из белого списка.</div>' : PERSONAL_HOME_EMPTY_HTML;
+  }
   const personalHomeContinueHiddenInMemory = new Set();
   const personalHomeRuntime = {
     seq: 0, loading: false, builtAt: 0, html: '', root: null, mount: null, error: '', profile: null, renderToken: '',
@@ -512,12 +517,11 @@
     },
 
     blockedChannel(candidate) {
-      if (!candidate) return '';
-      const authorId = String(candidate.authorId || '').trim();
-      if (settings.useCommunityFilter !== false && authorId && communityCache.channelIds.includes(authorId)) return `id:${authorId}`;
-      const names = [candidate.author, candidate.item && candidate.item.author && candidate.item.author.name]
-        .filter(Boolean).join(' ');
-      return names ? (containsBlocked(names, allBlockedChannels()) || '') : '';
+      return candidateBlacklistReason(candidate, false);
+    },
+
+    blocked(candidate) {
+      return candidateBlacklistReason(candidate, true);
     },
 
     interest(candidate) {
@@ -577,6 +581,7 @@
       ].filter(Boolean));
       return {
         ...chosen,
+        voiceAdStatus: voiceAdsEnabled() ? mergeVoiceAdStatus(candidateVoiceAdStatus(base), candidateVoiceAdStatus(incoming)) : 'unknown',
         thumbnail: thumbnailCandidates[0] || chosen.thumbnail || '',
         thumbnailCandidates,
         sources: support.sources,
@@ -611,7 +616,7 @@
       const rankScore = Math.max(0, Math.min(1,
         Number(candidate.score || 0) * 0.71 +
         likesNorm * 0.09 + viewsNorm * 0.05 + likeRate * 0.05 + freshness * 0.055 +
-        support.movieBonus + quality + interestAdjustment - watchedPenalty
+        support.movieBonus + quality + interestAdjustment + movieRatingRankAdjustment(candidate) - watchedPenalty
       ));
       return { rankScore, support, history, interest };
     },
@@ -632,7 +637,7 @@
       const rankScore = Math.max(0, Math.min(1,
         0.18 + authorAffinity * 0.20 + topicAffinity * 0.24 +
         likesNorm * 0.08 + viewsNorm * 0.045 + freshness * 0.075 +
-        quality + interestAdjustment - watchedPenalty - partialPenalty
+        quality + interestAdjustment + movieRatingRankAdjustment(candidate) - watchedPenalty - partialPenalty
       ));
       return { rankScore, interest, history, authorAffinity, topicAffinity };
     }
@@ -646,8 +651,12 @@
       const value = saved[key];
       if (typeof initial === 'boolean' && typeof value === 'boolean') next[key] = value;
       if (Array.isArray(initial) && Array.isArray(value)) {
-        next[key] = unique(value.filter((entry) => typeof entry === 'string'));
+        const strings = value.filter((entry) => typeof entry === 'string');
+        next[key] = key === 'userAllowedChannels' ? normalizeAllowedChannels(strings) : unique(strings);
       }
+    }
+    if (PLAYER_QUALITY_OPTIONS.includes(String(saved.preferredVideoQuality))) {
+      next.preferredVideoQuality = String(saved.preferredVideoQuality);
     }
     if (['auto', 'normal', 'economy'].includes(saved.performanceMode)) {
       next.performanceMode = saved.performanceMode === 'economy' ? 'economy' : 'auto';
@@ -659,6 +668,7 @@
     // В 1.3.34 минус-слова Google по ошибке попали в общий фильтр.
     const googleExcludes = new Set(GOOGLE_SEARCH_EXCLUDE_WORDS.map(normalize));
     next.blockedWords = next.blockedWords.filter((word) => !googleExcludes.has(normalize(word)));
+    if (!next.userAllowedChannels.length) next.whitelistOnly = false;
     return next;
   }
 
@@ -673,6 +683,8 @@
   }
 
   function saveSettings() {
+    // Пустой белый список никогда не должен оставлять активный строгий режим.
+    if (!settings.userAllowedChannels.length) settings.whitelistOnly = false;
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(settings));
       return true;
@@ -717,6 +729,417 @@
     return out;
   }
 
+  // Оценки именно произведения, а не популярности или личного интереса к ролику.
+  // Только уже доступные источники: штатная плашка и локальная база «Что посмотреть».
+  const MOVIE_RATING_CACHE_KEY = 'rtst-native-movie-ratings-v1';
+  const MOVIE_RATING_CACHE_TTL = 45 * 86400000;
+  const MOVIE_RATING_CACHE_LIMIT = 1500;
+  const NATIVE_MOVIE_RATING_ICON = 'svg[class*="IconRatingsKinopoiskRating"]';
+  const MOVIE_RATING_POSTER = 'a[class*="wdp-card-poster-module__posterWrapper"][href*="/video/"]';
+  const MOVIE_TOP_CARDS = 'article.brand-selection-top-card-module__card, section[aria-label="Топ фильмов"], section[aria-label="Топ сериалов"]';
+  let nativeMovieRatings = null;
+  let nativeMovieRatingTimer = null;
+  let movieRatingIndex = { batches: null, keys: new Map() };
+
+  function movieRatingsEnabled() {
+    return settings.enabled && settings.showMovieRatings !== false;
+  }
+
+  function validFilmRating(raw) {
+    if (!/^(?:10(?:[.,]0+)?|[0-9](?:[.,]\d+)?)$/.test(String(raw ?? '').trim())) return null;
+    const value = Number(String(raw).replace(',', '.'));
+    return value > 0 && value <= 10 ? Math.round(value * 10) / 10 || null : null;
+  }
+
+  function exactRatingVideoId(raw) {
+    const id = String(raw || '').toLowerCase();
+    return /^[a-f0-9]{32}$/.test(id) ? id : '';
+  }
+
+  function ratingVideoIdFromLink(link) {
+    try {
+      const url = new URL(link.getAttribute('href'), location.href);
+      if (url.protocol !== 'https:' || !/^(?:www\.)?rutube\.ru$/i.test(url.hostname)) return '';
+      return exactRatingVideoId(extractRutubeVideoIdFromUrl(url.href));
+    } catch (e) { return ''; }
+  }
+
+  window.addEventListener('pagehide', () => { if (nativeMovieRatingTimer !== null) saveNativeMovieRatings(); });
+
+  function getNativeMovieRatings() {
+    if (nativeMovieRatings) return nativeMovieRatings;
+    nativeMovieRatings = new Map();
+    try {
+      const saved = JSON.parse(localStorage.getItem(MOVIE_RATING_CACHE_KEY) || '[]');
+      if (Array.isArray(saved)) {
+        const now = Date.now();
+        for (const entry of saved.slice(0, MOVIE_RATING_CACHE_LIMIT)) {
+          if (!Array.isArray(entry) || entry.length < 3) continue;
+          const [rawId, rawValue, at] = entry;
+          const id = exactRatingVideoId(rawId);
+          const value = validFilmRating(rawValue);
+          if (id && value && Number.isFinite(at) && at <= now && now - at < MOVIE_RATING_CACHE_TTL) nativeMovieRatings.set(id, { value, at });
+        }
+      }
+    } catch (e) {}
+    return nativeMovieRatings;
+  }
+
+  function saveNativeMovieRatings() {
+    if (nativeMovieRatingTimer !== null) clearTimeout(nativeMovieRatingTimer);
+    nativeMovieRatingTimer = null;
+    if (!nativeMovieRatings) return;
+    try {
+      const now = Date.now();
+      const entries = Array.from(nativeMovieRatings.entries())
+        .filter(([, item]) => now - item.at < MOVIE_RATING_CACHE_TTL)
+        .sort((a,b) => b[1].at - a[1].at).slice(0, MOVIE_RATING_CACHE_LIMIT);
+      nativeMovieRatings = new Map(entries);
+      localStorage.setItem(MOVIE_RATING_CACHE_KEY, JSON.stringify(entries.map(([id,item]) => [id,item.value,item.at])));
+    } catch (e) {}
+  }
+
+  function rememberNativeMovieRating(rawId, rawValue) {
+    const id = exactRatingVideoId(rawId);
+    const value = validFilmRating(rawValue);
+    if (!id || !value) return;
+    const cache = getNativeMovieRatings();
+    const previous = cache.get(id);
+    const now = Date.now();
+    if (previous && previous.value === value && now - previous.at < 86400000) return;
+    cache.delete(id);
+    cache.set(id, { value, at: now });
+    if (cache.size > MOVIE_RATING_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+    if (nativeMovieRatingTimer === null) nativeMovieRatingTimer = setTimeout(saveNativeMovieRatings, 500);
+  }
+
+  function ratingReleaseYear(value) {
+    const match = String(value ?? '').trim().match(/^((?:18|19|20)\d{2})(?:\s*[-–—]\s*(?:(?:18|19|20)\d{2})?)?$/);
+    return match ? match[1] : '';
+  }
+
+  function ratingTitleKey(value) {
+    return String(value || '').normalize('NFKC').toLowerCase().replace(/ё/g, 'е')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+  }
+
+  function ratingTitleAliases(value) {
+    return String(value || '').split(/\s+[|/]\s+/).map(ratingTitleKey).filter(Boolean);
+  }
+
+  function getMovieRatingIndex() {
+    if (movieRatingIndex.batches === movieCache.batches) return movieRatingIndex.keys;
+    const keys = new Map();
+    for (const batch of movieCache.batches.values()) {
+      if (!Array.isArray(batch?.items)) continue;
+      for (const movie of batch.items) {
+        const year = ratingReleaseYear(movie?.year);
+        if (!year) continue;
+        const kp = validFilmRating(movie?.ratings?.kinopoisk?.value);
+        const imdb = validFilmRating(movie?.ratings?.imdb?.value);
+        if (!kp && !imdb) continue;
+        const rating = { provider: kp ? 'КП' : 'IMDb', value: kp || imdb, source: 'db' };
+        const aliases = [...new Set([...ratingTitleAliases(movie.title), ...ratingTitleAliases(movie.originalTitle)])];
+        // Не смешиваем разные фильмы с одинаковым названием и годом.
+        const series = isMovieSeriesEntry(movie,batch);
+        const identity = JSON.stringify([ratingTitleKey(movie.title), ratingTitleKey(movie.originalTitle), year, series]);
+        for (const alias of aliases) {
+          const key = alias + '|' + year;
+          if (!keys.has(key)) keys.set(key, { identity, rating, series });
+          else {
+            const previous = keys.get(key);
+            if (!previous || previous.identity !== identity || previous.rating.provider !== rating.provider || previous.rating.value !== rating.value) keys.set(key, null);
+          }
+        }
+      }
+    }
+    movieRatingIndex = { batches: movieCache.batches, keys };
+    return keys;
+  }
+
+  function ratingCandidateDescriptor(candidate) {
+    const raw = candidate?.item || {};
+    const title = String(candidate?.title || '').trim();
+    if (!title) return null;
+    // Отбрасываем явно производный контент. Для видео меньшей длительности
+    // не берём оценку из базы, даже если его назвали как оригинал.
+    if (/(?:^|[^\p{L}\p{N}])(?:трейлер\p{L}*|тизер\p{L}*|обзор\p{L}*|реакци\p{L}*|отрывок|фрагмент\p{L}*|нарезк\p{L}*|пересказ\p{L}*|анонс\p{L}*|shorts|trailer\p{L}*|teaser\p{L}*|review\p{L}*|recap\p{L}*|clip\p{L}*)(?=$|[^\p{L}\p{N}])/iu.test(title)) return null;
+    const duration = Number(candidate.duration || 0);
+    if (duration > 0 && duration < 420) return null;
+    const years = new Set([raw.release_year, raw.releaseYear, raw.year].map(ratingReleaseYear).filter(Boolean));
+    let series = /(?:^|[^\p{L}])(?:мини[- ]?сериал|сериал|tv series|season|episode|сезон|серия)(?=$|[^\p{L}])/iu.test(title);
+    const film = /(?:^|[\s,(])(?:фильм|movie|film)(?=$|[\s,)])/iu.test(title);
+    let stripped = title.replace(/\(([^()]*)\)|\[([^\[\]]*)\]/g, (whole, a, b) => {
+      const group = (a ?? b).trim();
+      // Год только из явно обозначенного блока метаданных, не из названия
+      // или даты публикации. Например: (1990), (фильм, 1990), (2001, 4K).
+      const match = group.match(/^(?:(?:фильм|сериал|movie|film|tv series)\s*[, ]\s*)?((?:18|19|20)\d{2})(?:\s*[-–—]\s*(?:(?:18|19|20)\d{2})?)?(?:\s*[,;]\s*(?:4k|uhd|full\s*hd|hd|\d{3,4}p|фильм|сериал))?$/iu);
+      if (!match) return whole;
+      years.add(match[1]);
+      return ' ';
+    }).replace(/^\s*(?:фильм|сериал)\s*[:–—]\s*/iu, '').trim();
+    // Допускаем также год как отдельный сегмент после разделителя.
+    // Цифры в самом названии (например «2012» или «Терминатор 2») не трогаем.
+    stripped = stripped.replace(/\s+(?:[|–—]|-)\s+((?:18|19|20)\d{2})\s*$/u, (whole, year) => {
+      years.add(year);
+      return '';
+    });
+    if (years.size !== 1) return null;
+    // Только явно указанные сезон и/или серия в конце названия; такой
+    // результат можно связывать исключительно с произведением типа «сериал».
+    const seriesSuffix = /(?:[\s,.:–—-]+)(?:(?:сезон|season)\s*\d{1,2}|\d{1,2}\s*(?:-?й\s*)?сезон|(?:серия|episode)\s*\d{1,3}|\d{1,3}\s*(?:-?я\s*)?серия|s\d{1,2}\s*e\d{1,3})(?:[\s,.:–—-]+(?:(?:серия|episode)\s*\d{1,3}|\d{1,3}\s*(?:-?я\s*)?серия))?\s*$/iu;
+    if (seriesSuffix.test(stripped)) {
+      stripped = stripped.replace(seriesSuffix, '').trim();
+      series = true;
+    }
+    const aliases = [...new Set(ratingTitleAliases(stripped))];
+    if (!aliases.length) return null;
+    return { year: [...years][0], aliases, series, film, duration };
+  }
+
+  function nativeMovieRatingForId(rawId) {
+    const id = exactRatingVideoId(rawId);
+    const native = id && getNativeMovieRatings().get(id);
+    return native && Date.now() - native.at < MOVIE_RATING_CACHE_TTL
+      ? { provider: 'КП', value: native.value, source: 'native' } : null;
+  }
+
+  function resolveMovieRating(candidate) {
+    if (!movieRatingsEnabled() || !candidate) return null;
+    const native = nativeMovieRatingForId(candidate.id);
+    if (native) return native;
+    if (!getMovieRatingIndex().size) return null;
+    const descriptor = ratingCandidateDescriptor(candidate);
+    if (!descriptor) return null;
+    const keys = getMovieRatingIndex();
+    const matches = [];
+    for (const alias of descriptor.aliases) {
+      const key = alias + '|' + descriptor.year;
+      if (!keys.has(key)) continue;
+      const item = keys.get(key);
+      if (!item) return null;
+      matches.push(item);
+    }
+    const match = matches[0];
+    if (!match || matches.some(item => item.identity !== match.identity)) return null;
+    if ((descriptor.series && !match.series) || (descriptor.film && !descriptor.series && match.series)) return null;
+    if (descriptor.duration > 0 && descriptor.duration < (match.series ? 420 : 600)) return null;
+    return match.rating;
+  }
+
+  function movieRatingRankAdjustment(candidate) {
+    const rating = resolveMovieRating(candidate);
+    return rating ? Math.max(-.025, Math.min(.025, (rating.value - 6.5) * .008)) : 0;
+  }
+
+  function movieRatingPresentation(rating) {
+    if (!rating) return null;
+    const number = rating.value.toFixed(1).replace('.', ',');
+    return {
+      label: rating.provider + ' ' + number,
+      tone: rating.value >= 8 ? 'high' : rating.value >= 6 ? 'mid' : 'low',
+      title: (rating.provider === 'КП' ? 'Кинопоиск' : 'IMDb') + ': ' + number + '/10 · ' +
+        (rating.source === 'native' ? 'штатная оценка RUTUBE' : 'локальная база «Что посмотреть» (название и год)')
+    };
+  }
+
+  function movieRatingBadgeHtml(rating, overlay = false) {
+    const p = movieRatingPresentation(rating);
+    if (!p) return '';
+    return `<span class="rtst-film-score${overlay ? ' rtst-film-score-overlay' : ''}" data-rtst-rating-label="${escapeAttribute(p.label)}" data-rtst-rating-tone="${p.tone}" title="${escapeAttribute(p.title)}" aria-label="${escapeAttribute(p.title)}" role="img"></span>`;
+  }
+
+  function syncMovieRatingBadge(host, rating, overlay = false) {
+    if (!host) return;
+    const current = [...host.children].filter(el => el.classList.contains('rtst-film-score'));
+    const old = current.shift();
+    current.forEach(el => el.remove());
+    const p = movieRatingPresentation(rating);
+    if (!p) { old?.remove(); return; }
+    if (old && old.dataset.rtstRatingLabel === p.label && old.dataset.rtstRatingTone === p.tone &&
+        old.title === p.title && old.classList.contains('rtst-film-score-overlay') === overlay) return;
+    const badge = old || document.createElement('span');
+    badge.className = 'rtst-film-score' + (overlay ? ' rtst-film-score-overlay' : '');
+    badge.dataset.rtstRatingLabel = p.label;
+    badge.dataset.rtstRatingTone = p.tone;
+    badge.title = p.title;
+    badge.setAttribute('aria-label', p.title);
+    badge.setAttribute('role','img');
+    if (!old) host.appendChild(badge);
+  }
+
+  function isRutubeTopCard(card) {
+    return Boolean(card?.closest(MOVIE_TOP_CARDS));
+  }
+
+  function nativePosterRatingCandidate(poster, id) {
+    const imgAlt = poster.querySelector('img[alt]')?.getAttribute('alt') || '';
+    // Prefer a title link within the same card and pointing to the same video.
+    let title = '';
+    for (let card = poster.parentElement, depth = 0; card && depth < 5 && !title; card = card.parentElement, depth++) {
+      if (card.matches('section, main, body, nav') || card.querySelectorAll(MOVIE_RATING_POSTER).length > 1) break;
+      for (const link of card.querySelectorAll('a[id^="cardTitle"][href], a[class*="card-description-module__title"][href], a[class*="titleV2"][href]')) {
+        if (ratingVideoIdFromLink(link) === id) { title = String(link.getAttribute('title') || link.textContent || '').trim(); if (title) break; }
+      }
+    }
+    title ||= poster.getAttribute('title') || imgAlt;
+    const durationNode = poster.querySelector('[class*="duration" i]');
+    const duration = movieCandidateDurationSeconds({ duration: durationNode?.textContent?.trim() || '' });
+    return { id, title, duration };
+  }
+
+  function captureNativeMovieRatings() {
+    for (const icon of document.querySelectorAll(NATIVE_MOVIE_RATING_ICON)) {
+      if (isRtstUiElement(icon)) continue;
+      const poster = icon.closest(MOVIE_RATING_POSTER);
+      if (!poster) continue;
+      const id = ratingVideoIdFromLink(poster);
+      if (id) rememberNativeMovieRating(id, icon.parentElement?.textContent?.trim());
+    }
+  }
+
+  function refreshPersonalHomeMovieRatingBadges(scope = document) {
+    if (!movieRatingsEnabled()) return;
+    for (const card of scope.querySelectorAll('.rtst-ph-card[data-rtst-video-id]')) {
+      const title = card.querySelector('.rtst-ph-card-title')?.textContent || '';
+      const duration = movieCandidateDurationSeconds({ duration: card.querySelector('.rtst-ph-duration')?.textContent || '' });
+      const rating = nativeMovieRatingForId(card.dataset.rtstVideoId) || (card.dataset.rtstRatingDbValid === '0' ? null : resolveMovieRating({ id: card.dataset.rtstVideoId, title, item: { year: card.dataset.rtstRatingYear }, duration }));
+      syncMovieRatingBadge(card.querySelector('.rtst-ph-thumb'), rating, true);
+    }
+  }
+
+  function syncMovieRatingSurfaces() {
+    // Даже уже обработанные до обновления карточки не должны показать наши реакции.
+    for (const wrap of document.querySelectorAll(`:is(${MOVIE_TOP_CARDS}) .rtst-interest-controls`)) wrap.remove();
+    if (!movieRatingsEnabled()) return;
+    captureNativeMovieRatings();
+    for (const poster of document.querySelectorAll(MOVIE_RATING_POSTER)) {
+      if (isRtstUiElement(poster)) continue;
+      const id = ratingVideoIdFromLink(poster);
+      const container = poster.querySelector('.wdp-card-video-options-module__badges-top-left');
+      const rating = !id || poster.querySelector('svg[class*="IconRatings"]') ? null :
+        nativeMovieRatingForId(id) || (getMovieRatingIndex().size ? resolveMovieRating(nativePosterRatingCandidate(poster,id)) : null);
+      // Встраиваемся в штатный контейнер, если он имеется. Иначе накладываем
+      // плашку только на уже позиционированную штатную обложку.
+      if (container) {
+        syncMovieRatingBadge(poster, null);
+        syncMovieRatingBadge(container, rating);
+      } else {
+        const canOverlay = rating && getComputedStyle(poster).position !== 'static';
+        syncMovieRatingBadge(poster, canOverlay ? rating : null, true);
+      }
+    }
+    refreshPersonalHomeMovieRatingBadges();
+  }
+
+  // Маркировка из описания — это признак, не проверка аудиодорожки.
+  // «unmarked» означает, что в полученном описании нет явного маркера.
+  // «unknown» не выдаём за подтверждённое отсутствие рекламы.
+  const VOICE_AD_BADGE_LABEL = 'Реклама в озвучке?';
+  const VOICE_AD_BADGE_TITLE = 'В описании видео указана реклама. Возможно, она встроена в видео или озвучку.';
+  const voiceAdObservations = new Map();
+  const VOICE_AD_OBSERVATION_LIMIT = 1000;
+
+  function voiceAdsEnabled() {
+    return Boolean(settings.enabled && settings.markVoiceAds !== false);
+  }
+
+  function voiceAdDescriptionStatus(raw) {
+    if (typeof raw !== 'string') return 'unknown';
+    const text = raw.replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|#160);/gi, ' ').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    if (!text) return 'unknown';
+    // Не ищем в названии канала, произвольных URL страницы или комментариях.
+    return /(?:^|[^\p{L}\p{N}])(?:реклама|рекламодател(?:ь|я|ю|ем|е|и|ей|ям)|erid)(?=$|[^\p{L}\p{N}])/iu.test(text) ? 'marked' : 'unmarked';
+  }
+
+  function mergeVoiceAdStatus(left, right) {
+    if (left === 'marked' || right === 'marked') return 'marked';
+    if (left === 'unmarked' || right === 'unmarked') return 'unmarked';
+    return 'unknown';
+  }
+
+  function rememberVoiceAdStatus(id, status) {
+    const key = String(id || '').toLowerCase();
+    if (!/^[a-f0-9]{32}$/.test(key) || status === 'unknown') return status;
+    const merged = mergeVoiceAdStatus(voiceAdObservations.get(key), status);
+    voiceAdObservations.delete(key);
+    voiceAdObservations.set(key, merged);
+    if (voiceAdObservations.size > VOICE_AD_OBSERVATION_LIMIT) voiceAdObservations.delete(voiceAdObservations.keys().next().value);
+    return merged;
+  }
+
+  function candidateVoiceAdStatus(candidate) {
+    if (!candidate) return 'unknown';
+    let status = mergeVoiceAdStatus(candidate.voiceAdStatus, voiceAdObservations.get(String(candidate.id || '').toLowerCase()));
+    // Используем только уже полученные описания конкретного видео;
+    // никакого дополнительного запроса деталей ради рекламной отметки.
+    for (const item of [candidate.item, candidate.raw, candidate.raw?.video, candidate.raw?.object]) {
+      if (!item || typeof item !== 'object') continue;
+      for (const value of [item.description, item.description_html, item.short_description, item.shortDescription]) {
+        status = mergeVoiceAdStatus(status, voiceAdDescriptionStatus(value));
+      }
+    }
+    return rememberVoiceAdStatus(candidate.id, status);
+  }
+
+  function voiceAdBadgeHtml(status) {
+    if (!voiceAdsEnabled() || status !== 'marked') return '';
+    return `<span class="rtst-voice-ad-badge" data-rtst-voice-ad-label="${VOICE_AD_BADGE_LABEL}" title="${escapeAttribute(VOICE_AD_BADGE_TITLE)}" aria-label="${escapeAttribute(VOICE_AD_BADGE_TITLE)}" role="img"></span>`;
+  }
+
+  function voiceAdComparableVariants(left, right) {
+    if (!left?.title || !right?.title) return false;
+    // Не ставим безрекламный трейлер или другой сезон выше фильма/серии.
+    if (searchTrashTitleReason(left.title) || searchTrashTitleReason(right.title)) return false;
+    const a = Number(left.duration), b = Number(right.duration);
+    if (!(a > 0 && b > 0) || Math.min(a,b) / Math.max(a,b) < .75) return false;
+    for (const [key, read] of [['year', movieCandidateYear], ['season', movieCandidateSeason], ['episode', movieCandidateEpisode]]) {
+      const first = left[key] || read({title:left.title});
+      const second = right[key] || read({title:right.title});
+      if (first && second && Number(first) !== Number(second)) return false;
+      // Явная серия/сезон и карточка без номера — не уверенная пара.
+      if (key !== 'year' && Boolean(first) !== Boolean(second)) return false;
+    }
+    const aliases = title => String(title).split(/\s+[|/]\s+/).map(normalizeMovieMatchTitle).filter(Boolean);
+    const aa = aliases(left.title), bb = aliases(right.title);
+    if (!aa.length || !bb.length) return false;
+    const exact = aa.some(t => bb.includes(t));
+    return exact || movieTitleSimilarity(left.title, right.title) >= .9;
+  }
+
+  function preferUnmarkedSearchVariants(list) {
+    // Меняем только места сопоставимых версий произведения. Не выносим
+    // нерелевантный ролик без маркировки вперёд и не перемещаем неизвестные.
+    if (!voiceAdsEnabled() || list.length < 2 ||
+        !list.some(x => x.voiceAdStatus === 'marked') || !list.some(x => x.voiceAdStatus === 'unmarked')) return list;
+    const result = list.slice(), used = new Set();
+    for (let index = 0; index < list.length; index++) {
+      const anchor = list[index];
+      if (anchor.voiceAdStatus !== 'marked' || used.has(index) || anchor.reason) continue;
+      const group = [index];
+      for (let j = 0; j < list.length; j++) {
+        const other = list[j];
+        if (j === index || used.has(j) || other.reason || !['marked','unmarked'].includes(other.voiceAdStatus)) continue;
+        if (voiceAdComparableVariants(anchor, other)) group.push(j);
+      }
+      group.sort((a,b) => a-b);
+      if (!group.some(j => list[j].voiceAdStatus === 'unmarked')) continue;
+      const reordered = [...group.filter(j => list[j].voiceAdStatus === 'unmarked'), ...group.filter(j => list[j].voiceAdStatus === 'marked')];
+      group.forEach((j,k) => { result[j] = list[reordered[k]]; used.add(j); });
+    }
+    return result;
+  }
+
+  function finalizeSearchVoiceAdRanking(sorted) {
+    if (!voiceAdsEnabled()) return sorted;
+    for (const candidate of sorted) candidate.voiceAdStatus = candidateVoiceAdStatus(candidate);
+    const preferred = preferUnmarkedSearchVariants(sorted);
+    // В числах оставляем исходную оценку алгоритма: рекламное условие —
+    // отдельное предпочтение среди версий, а не выдуманные баллы совпадения.
+    preferred.forEach((candidate,i) => { candidate.voiceAdOrderAdjusted = candidate !== sorted[i]; });
+    return preferred;
+  }
+
   function normalize(value) {
     return String(value || '').toLowerCase().replace(/ё/g, 'е').replace(/[#«»"'`´“”„]/g, '').replace(/\s+/g, ' ').trim();
   }
@@ -726,7 +1149,7 @@
   }
 
   function isRtstUiElement(el) {
-    return Boolean(el && el.closest && el.closest('#rtst-panel, .rtst-modal-backdrop, .rtst-toast, #rtst-series-nav, .rtst-series-modal, #rtst-personal-home, .rtst-interest-controls, .rtst-header-tools, [data-rtst-primary-movie="1"], [data-rtst-primary-home="1"]'));
+    return Boolean(el && el.closest && el.closest('#rtst-panel, .rtst-modal-backdrop, .rtst-toast, #rtst-series-nav, .rtst-series-modal, #rtst-personal-home, .rtst-interest-controls, .rtst-film-score, .rtst-voice-ad-badge, .rtst-search-no-matches, .rtst-header-tools, [data-rtst-primary-movie="1"], [data-rtst-primary-home="1"]'));
   }
 
   const Dom = {
@@ -764,7 +1187,7 @@
 
     applyHiddenMode(el) {
       if (!el) return;
-      if (settings.showHidden) {
+      if (settings.showHidden && el.dataset.rtstWhitelistHidden !== '1') {
         el.classList.remove('rtst-hidden');
         el.classList.add('rtst-dim');
       } else {
@@ -2680,6 +3103,53 @@
   }
 
 
+  // Белый список — локальное исключение только для конкретного канала,
+  // не для фрагмента названия или для всех видео, содержащих это слово.
+  function normalizeAllowedChannelId(value) {
+    const id = String(value ?? '').trim();
+    return /^[a-z0-9._-]{1,120}$/i.test(id) ? id.toLowerCase() : '';
+  }
+
+  function channelIdFromAllowedUrl(value) {
+    const raw = String(value || '').trim();
+    const isPath = /^\/(?:channel|video\/person|u)\//i.test(raw);
+    const isHost = /^(?:(?:www|m)\.)?rutube\.ru\//i.test(raw);
+    if (!isPath && !isHost && !/^(?:https?:\/\/|\/\/)/i.test(raw)) return '';
+    try {
+      const url = new URL(isHost ? 'https://' + raw : raw, 'https://rutube.ru/');
+      if (!/^https?:$/.test(url.protocol) || !/(^|\.)rutube\.ru$/i.test(url.hostname)) return '';
+      const match = url.pathname.match(/^\/(?:channel|video\/person|u)\/([^/?#]+)(?:\/|$)/i);
+      return match ? normalizeAllowedChannelId(decodeURIComponent(match[1])) : '';
+    } catch (e) { return ''; }
+  }
+
+  function allowedChannelEntry(raw) {
+    if (typeof raw !== 'string') return null;
+    const value = raw.trim();
+    if (!value) return null;
+    if (/^id\s*:/i.test(value)) {
+      const id = normalizeAllowedChannelId(value.replace(/^id\s*:\s*/i, ''));
+      return id ? {value, id, key:`id:${id}`} : null;
+    }
+    const id = channelIdFromAllowedUrl(value);
+    if (id) return {value, id, key:`id:${id}`};
+    // Невалидная ссылка на канал не превращается в совпадение имени.
+    if (/^(?:https?:\/\/|\/\/|(?:(?:www|m)\.)?rutube\.ru\/|\/(?:channel|video\/person|u)\/)/i.test(value)) return null;
+    const name = normalize(value);
+    return name ? {value, name, key:`name:${name}`} : null;
+  }
+
+  function normalizeAllowedChannels(values) {
+    const seen = new Set(), result = [];
+    for (const raw of values || []) {
+      const entry = allowedChannelEntry(raw);
+      if (!entry || seen.has(entry.key)) continue;
+      seen.add(entry.key);
+      result.push(entry.value);
+    }
+    return result;
+  }
+
   // Подготовленные списки живут до изменения ссылок на массивы настроек,
   // переключения облака или получения нового snapshot. Массивы в настройках
   // всегда заменяются целиком: повторно нормализовать десятки стоп-слов для
@@ -2696,10 +3166,14 @@
     }).filter(Boolean);
   }
 
+  function whitelistOnlyActive(config = settings) {
+    return config.whitelistOnly === true && config.userAllowedChannels.length > 0;
+  }
+
   function preparedBlockedLists() {
     const cloud = settings.useCommunityFilter !== false;
     const deps = [settings.blockedChannels, settings.blockedWords, settings.userChannels,
-      settings.userWords, cloud, communityCache.channels, communityCache.words, communityCache.channelIds];
+      settings.userWords, settings.userAllowedChannels, whitelistOnlyActive(), cloud, communityCache.channels, communityCache.words, communityCache.channelIds];
     if (blockedListsMemo && deps.every((value, i) => value === blockedListsMemo.deps[i])) {
       return blockedListsMemo;
     }
@@ -2707,8 +3181,14 @@
       ...(cloud ? communityCache.channels : []), ...(settings.userChannels || [])]);
     const words = unique([...(settings.blockedWords || []),
       ...(cloud ? communityCache.words : []), ...(settings.userWords || [])]);
+    const allowedNames = new Set(), allowedIds = new Set();
+    for (const value of settings.userAllowedChannels || []) {
+      const entry = allowedChannelEntry(value);
+      if (entry?.id) allowedIds.add(entry.id);
+      if (entry?.name) allowedNames.add(entry.name);
+    }
     blockedListsMemo = {
-      deps, channels, words,
+      deps, allowedNames, allowedIds, whitelistOnly: whitelistOnlyActive() && Boolean(allowedNames.size || allowedIds.size),
       channelPatterns: compileBlockedPatterns(channels),
       wordPatterns: compileBlockedPatterns(words),
       channelIds: new Set(cloud ? communityCache.channelIds.map(String) : [])
@@ -2716,8 +3196,51 @@
     return blockedListsMemo;
   }
 
-  function allBlockedChannels() { return preparedBlockedLists().channels; }
-  function allBlockedWords() { return preparedBlockedLists().words; }
+  function channelIdentityValues(value) {
+    return Array.isArray(value) ? value.filter(Boolean) : value ? [value] : [];
+  }
+
+  function channelIsAllowed(channel, channelId, lists = preparedBlockedLists()) {
+    if (!lists.allowedNames.size && !lists.allowedIds.size) return false;
+    return channelIdentityValues(channelId).some(id => lists.allowedIds.has(normalizeAllowedChannelId(id))) ||
+      channelIdentityValues(channel).some(name => lists.allowedNames.has(normalize(name)));
+  }
+
+  // Единая точка применения всех ЧС в DOM и в результатах RUTUBE API.
+  // Отдельные настройки Shorts, рекламы, просмотра и интереса не являются ЧС.
+  function blacklistReason(info, lists = preparedBlockedLists()) {
+    if (!info || channelIsAllowed(info.channel, info.channelId, lists)) return '';
+    if (lists.whitelistOnly) return 'вне белого списка';
+    const id = channelIdentityValues(info.channelId).find(value => lists.channelIds.has(String(value)));
+    if (id) return `канал id: ${id}`;
+    const channelMatch = containsPreparedBlocked(channelIdentityValues(info.channel).join(' '), lists.channelPatterns);
+    if (channelMatch) return `канал: ${channelMatch}`;
+    const wordMatch = containsPreparedBlocked(info.text, lists.wordPatterns);
+    return wordMatch ? `слово: ${wordMatch}` : '';
+  }
+
+  function candidateBlacklistReason(candidate, includeWords) {
+    if (!candidate) return '';
+    const item = candidate.item || {};
+    const author = item.author && typeof item.author === 'object' ? item.author : {};
+    const lists = preparedBlockedLists();
+    if (lists.allowedNames.size || lists.allowedIds.size) {
+      const ids = [candidate.authorId, author.id];
+      // Поддерживаем и человекочитаемые ссылки /u/, если RUTUBE прислал
+      // такую ссылку в сведениях об авторе. Не ищем ID в описании видео.
+      if (lists.allowedIds.size) for (const url of [author.url, author.channel_url, author.webpage_url, item.author_url, item.channel_url, item.uploader_url]) {
+        const id = channelIdFromAllowedUrl(url);
+        if (id) ids.push(id);
+      }
+      if (channelIsAllowed([candidate.author, author.name, author.title, author.display_name, author.displayName], ids, lists)) return '';
+    }
+    // Не расширяем область действия прежних ЧС у остальных каналов.
+    return blacklistReason({
+      channel: [candidate.author, author.name],
+      channelId: candidate.authorId,
+      text: includeWords ? `${candidate.title || ''} ${candidate.author || ''}` : ''
+    }, lists);
+  }
 
   function containsPreparedBlocked(text, patterns) {
     const value = normalize(text);
@@ -3047,6 +3570,24 @@
     return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
+  function markInstructionHints() {
+    if (!settings.enabled || !(settings.cleanRutubeChrome || settings.hideSideMenuPolitics)) return;
+    for (const tip of document.querySelectorAll('[role="tooltip"]')) {
+      if (isRtstUiElement(tip)) continue;
+      const text = String(tip.textContent || '').replace(/\s+/g, ' ').trim();
+      const instructional = /(?:теперь (?:вы можете|можно)|попробуйте (?:нов|функци)|здесь вы можете|новая функция|новые возможности|узнайте, как|инструкция по|смахните (?:влево|вправо)|нажмите и удерживайте)/iu.test(text);
+      let associated = false;
+      if (tip.id) {
+        try {
+          const trigger = document.querySelector(`[aria-describedby~="${CSS.escape(tip.id)}"]:is(:hover, :focus-within)`);
+          associated = Boolean(trigger);
+        } catch (e) {}
+      }
+      if (instructional && !associated) tip.dataset.rtstInstructionHint = '1';
+      else if (tip.hasAttribute('data-rtst-instruction-hint')) tip.removeAttribute('data-rtst-instruction-hint');
+    }
+  }
+
   function addStyle() {
     if (document.getElementById('rtst-style')) return;
     // Только совместимость с другими блоками меню. Первый блок очищается
@@ -3056,6 +3597,68 @@
       .concat('[href^="/itogi20"]');
     const otherMenuLink = `a:is(.menu-item-module__menu-item, .wdp-mobile-menu-module__mobile-menu-item):is(${otherMenuPaths.join(', ')}):not(ul[data-rtst-primary-menu="1"] > li > a)`;
     const css = `
+      html:not([data-rtst-voice-ads="1"]) .rtst-voice-ad-badge { display: none !important; }
+      html[data-rtst-voice-ads="1"] [data-rtst-voice-ad-anchor="1"] { position: relative !important; }
+      html[data-rtst-voice-ads="1"] .rtst-voice-ad-badge {
+        position: absolute !important; top: 50% !important; left: 50% !important;
+        transform: translate(-50%, -50%) !important; z-index: 3 !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+        width: max-content !important; max-width: calc(100% - 8px) !important;
+        padding: 5px 8px !important; margin: 0 !important; text-align: center !important;
+        border-radius: 6px !important; color: #fff !important; background: rgba(91, 56, 20, .88) !important;
+        font: 600 11px/1.2 Arial,sans-serif !important; white-space: normal !important; box-sizing: border-box !important;
+      }
+      html[data-rtst-voice-ads="1"] .rtst-movie-result-thumb-wrap .rtst-voice-ad-badge {
+        font-size: 10px !important; padding: 3px 4px !important;
+      }
+      .rtst-voice-ad-badge::before { content: attr(data-rtst-voice-ad-label) !important; }
+
+      /* Порядок только визуальный: React-узлы не переносим между родителями.
+         Переменные грида продолжают наследоваться в адаптивных карточках. */
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+      .wdp-infinite-scroll-module__content[data-rtst-search-global-order="1"] {
+        display:flex !important; flex-direction:column !important; gap:16px !important;
+      }
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+      [data-rtst-search-global-order="1"] > .search-result-module__resultVideosWrapper,
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+      [data-rtst-search-global-order="1"] > .search-result-module__resultVideosWrapper > .wdp-grid-module__gridWrapper,
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+      [data-rtst-search-global-order="1"] > .search-result-module__resultVideosWrapper > .wdp-grid-module__gridWrapper > .wdp-grid-module__grid {
+        display:contents !important;
+      }
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+      [data-rtst-search-global-order="1"] .wdp-grid-module__item[data-rtst-search-order-slot] {
+        width:100% !important; box-sizing:border-box !important;
+      }
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+      [data-rtst-search-global-order="1"] .wdp-grid-module__item[data-rtst-search-order-slot],
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+      [data-rtst-search-grid-order="1"] > .wdp-grid-module__item[data-rtst-search-order-slot] {
+        order:var(--rtst-search-video-order,0) !important;
+      }
+      @media (max-width:767px) {
+        html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-voice-ads="1"]
+        .wdp-infinite-scroll-module__content[data-rtst-search-global-order="1"] { gap:24px !important; }
+      }
+
+      html:not([data-rtst-show-movie-ratings="1"]) .rtst-film-score { display: none !important; }
+      html[data-rtst-show-movie-ratings="1"] .rtst-film-score {
+        display: inline-flex !important; align-items: center !important; width: max-content !important;
+        padding: 3px 6px !important; border-radius: 6px !important;
+        color: #fff !important; background: #525960 !important;
+        font: 600 12px/1.1 Arial, sans-serif !important; font-variant-numeric: tabular-nums !important;
+        letter-spacing: 0 !important; white-space: nowrap !important; text-shadow: none !important;
+        box-sizing: border-box !important;
+      }
+      .rtst-film-score::before { content: attr(data-rtst-rating-label) !important; }
+      html[data-rtst-show-movie-ratings="1"] .rtst-film-score[data-rtst-rating-tone="high"] { background: #256843 !important; }
+      html[data-rtst-show-movie-ratings="1"] .rtst-film-score[data-rtst-rating-tone="mid"] { background: #80591f !important; }
+      html[data-rtst-show-movie-ratings="1"] .rtst-film-score[data-rtst-rating-tone="low"] { background: #813d45 !important; }
+      html[data-rtst-show-movie-ratings="1"] .rtst-film-score-overlay {
+        position: absolute !important; top: 6px !important; left: 6px !important; z-index: 2 !important;
+      }
+      html[data-rtst-enabled="1"] :is(${MOVIE_TOP_CARDS}) .rtst-interest-controls { display: none !important; }
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__right,
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .video-page-layout-module__side,
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] .wdp-see-also-module__wrapper,
@@ -3066,6 +3669,17 @@
         display: none !important;
       }
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"][data-rtst-page="video"] [class*="safe-mode-video-banner-module__banner"] {
+        display: none !important;
+      }
+
+      /* Убираем только рекомендации в паузе, а не сам pause-screen/контролы. */
+      html[data-rtst-enabled="1"][data-rtst-clean-watch="1"] :is([class*="pause-recommendations-module__pauseRecs"], [class*="pause-screen-module__pauseRecsBlock"]) {
+        display: none !important;
+      }
+      /* UXS — отдельный виджет опросов. Не скрываем произвольные диалоги сайта. */
+      html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"] :is(div[class^="uxs-"], div[class*=" uxs-"]),
+      html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"] [role="dialog"]:has(:is(div[class^="uxs-"], div[class*=" uxs-"])),
+      html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"] [role="tooltip"]:is([class*="onboarding" i], [class*="tutorial" i], [data-testid*="onboarding" i], [data-testid*="tutorial" i], [data-rtst-instruction-hint="1"]) {
         display: none !important;
       }
 
@@ -3095,6 +3709,12 @@
       html[data-rtst-enabled="1"][data-rtst-hide-video-info="1"][data-rtst-page="video"] section[aria-label="описание видео" i],
       html[data-rtst-enabled="1"][data-rtst-hide-video-info="1"][data-rtst-page="video"] section[aria-label="информация о видео" i],
       html[data-rtst-enabled="1"][data-rtst-hide-video-info="1"][data-rtst-page="video"] section[aria-label="блок действий" i] {
+        display: none !important;
+      }
+
+      /* Целые карусели Shorts в поиске, включая адаптивные обёртки.
+         Не трогаем родительскую ленту результатов и обычные видеокарточки. */
+      html[data-rtst-enabled="1"][data-rtst-hide-shorts="1"][data-rtst-page="search"] :is(.search-result-module__shortsCarouselWrapper, .search-result-module__shortsCarouselWrapperMobile, .search-result-module__shortsCarouselWrapperDesktop) {
         display: none !important;
       }
 
@@ -3276,7 +3896,7 @@
         fill: none !important; stroke: currentColor !important;
       }
 
-      .rtst-search-trash {
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-dim-search-trash="1"] .rtst-search-trash {
         position: relative !important;
         opacity: .42 !important;
         filter: grayscale(1) saturate(.55) !important;
@@ -3284,11 +3904,11 @@
         transform-origin: left top !important;
         transition: opacity .16s ease, filter .16s ease, transform .16s ease !important;
       }
-      .rtst-search-trash:hover {
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-dim-search-trash="1"] .rtst-search-trash:hover {
         opacity: .78 !important;
         filter: grayscale(.35) saturate(.85) !important;
       }
-      .rtst-search-trash::before {
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-dim-search-trash="1"] .rtst-search-trash::before {
         content: attr(data-rtst-search-trash-reason);
         position: absolute;
         z-index: 2147483001;
@@ -3303,6 +3923,28 @@
         pointer-events: none;
         box-shadow: 0 4px 12px rgba(0,0,0,.24);
       }
+
+      /* Сообщение вне infinite-scroll: не меняет порядок карточек и пагинацию. */
+      .rtst-search-no-matches { display: none !important; }
+      html[data-rtst-enabled="1"][data-rtst-page="search"][data-rtst-dim-search-trash="1"] .rtst-search-no-matches {
+        display: flex !important; align-items: center !important; justify-content: space-between !important;
+        flex-wrap: wrap !important; gap: 8px 12px !important; box-sizing: border-box !important;
+        width: 100% !important; margin: 0 0 12px !important; padding: 10px 12px !important;
+        border: 1px solid var(--rtst-ui-border, #8885) !important; border-radius: 9px !important;
+        background: var(--rtst-ui-surface, #8881) !important; color: var(--rtst-ui-text, inherit) !important;
+      }
+      .rtst-search-no-matches strong { display: block !important; font: 600 14px/1.35 Arial,sans-serif !important; }
+      .rtst-search-no-matches small { display: block !important; margin-top: 2px !important; color: var(--rtst-ui-muted, inherit) !important; font: 12px/1.35 Arial,sans-serif !important; }
+      a.rtst-google-fallback {
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+        gap: 6px !important; padding: 7px 10px !important; border-radius: 7px !important;
+        border: 1px solid var(--rtst-ui-border, #8885) !important; background: var(--rtst-ui-surface-2, #8882) !important;
+        color: var(--rtst-ui-text, inherit) !important; font: 600 12px/1.3 Arial,sans-serif !important;
+        text-decoration: none !important; cursor: pointer !important;
+      }
+      a.rtst-google-fallback:hover { background: var(--rtst-ui-hover, #8883) !important; }
+      a.rtst-google-fallback:focus-visible { outline: 2px solid currentColor !important; outline-offset: 2px !important; }
+      a.rtst-google-fallback svg { display: block !important; width: 16px !important; height: 16px !important; flex-shrink: 0 !important; }
 
       .rtst-dim {
         opacity: .28 !important; filter: grayscale(1) blur(.4px) !important;
@@ -3350,6 +3992,7 @@
       .rtst-block-btn svg { width: 18px !important; height: 18px !important; display: block !important; flex: 0 0 auto !important; }
       .rtst-block-btn:hover { background: transparent !important; color: #fff !important; }
       .rtst-block-btn:active { transform: scale(.92) !important; }
+      .rtst-block-btn[data-rtst-allowed-channel="1"] { color: var(--rtst-ui-good, #7acd8b) !important; }
       .rtst-interest-controls { display: inline-flex !important; align-items: center !important; gap: 4px !important; margin-left: 5px !important; vertical-align: middle !important; }
       .rtst-interest-btn, .rtst-ph-card-action {
         display: inline-flex !important; align-items: center !important; justify-content: center !important;
@@ -3618,6 +4261,19 @@
         margin: 0 !important; padding: 0 !important; transform: none !important; accent-color: #bdf2c8 !important; justify-self: start !important;
       }
       
+      .rtst-modal .rtst-row > label.rtst-whitelist-disabled { opacity: .48 !important; cursor: not-allowed !important; }
+      .rtst-modal .rtst-quality-row {
+        display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+        align-items: center !important; gap: 8px !important;
+      }
+      .rtst-modal .rtst-quality-row > label { display: block !important; }
+      #rtst-preferred-quality {
+        display: block !important; width: 100% !important; min-width: 0 !important;
+        box-sizing: border-box !important; min-height: 32px !important; padding: 5px 7px !important;
+        color: var(--rtst-ui-text, inherit) !important; background: var(--rtst-ui-bg, Canvas) !important;
+        border: 1px solid var(--rtst-ui-border, #8888) !important; border-radius: 7px !important;
+        color-scheme: var(--rtst-color-scheme, normal) !important; font: inherit !important;
+      }
       .rtst-modal input[type="text"] {
         display: block !important;
         width: 100% !important;
@@ -3667,6 +4323,8 @@
       .rtst-radio { min-height: 26px !important; padding: 4px 6px !important; border: 1px solid rgba(255,255,255,.14) !important; border-radius: 6px !important; background: rgba(255,255,255,.055) !important; font-size: 11px !important;}
       
       .rtst-actions { display: flex !important; gap: 4px !important; flex-wrap: wrap !important; margin-top: 6px !important; }
+      .rtst-actions.rtst-personal-list-buttons > button,
+      .rtst-actions.rtst-backup-actions > button { flex: 1 1 auto !important; }
       @keyframes rtst-movie-shimmer {
         0%, 100% { background-position: 0% 50%; }
         50% { background-position: 100% 50%; }
@@ -3812,7 +4470,9 @@
       }
       .rtst-movie-result:hover { background: rgba(255,255,255,.10) !important; border-color: rgba(255,255,255,.20) !important; }
       .rtst-movie-result[data-favorite="1"] { border-color: rgba(238,211,124,.54) !important; background: linear-gradient(90deg, rgba(238,211,124,.10), rgba(255,255,255,.055) 55%) !important; }
-      .rtst-movie-result-thumb { width: 96px !important; height: 54px !important; object-fit: cover !important; border-radius: 6px !important; background: rgba(255,255,255,.06) !important; }
+      .rtst-movie-result-thumb-wrap { position: relative !important; display: block !important; width: 96px !important; height: 54px !important; border-radius: 6px !important; overflow: hidden !important; }
+      .rtst-movie-result-thumb { width: 100% !important; height: 100% !important; object-fit: cover !important; border-radius: 6px !important; background: rgba(255,255,255,.06) !important; }
+      img.rtst-movie-result-thumb { display: block !important; }
       .rtst-movie-result-thumb-placeholder { display: flex !important; align-items: center !important; justify-content: center !important; color: rgba(244,255,247,.34) !important; font-size: 20px !important; }
       .rtst-movie-result-main { min-width: 0 !important; }
       .rtst-movie-result-title { display: block !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; font: 800 12px/1.3 Arial, sans-serif !important; color: #f4fff7 !important; }
@@ -3825,7 +4485,7 @@
       @media (max-width: 680px) {
         .rtst-modal.rtst-movie-results-modal { width: 100vw !important; max-width: 100vw !important; }
         .rtst-movie-result { grid-template-columns: 82px minmax(0,1fr) !important; gap: 8px !important; }
-        .rtst-movie-result-thumb { width: 82px !important; height: 46px !important; }
+        .rtst-movie-result-thumb-wrap { width: 82px !important; height: 46px !important; }
         .rtst-movie-result-side { grid-column: 2 !important; flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; min-width: 0 !important; }
       }
       .rtst-movie-loading, .rtst-movie-error, .rtst-movie-empty { padding: 10px !important; border: 1px solid rgba(255,255,255,.10) !important; border-radius: 8px !important; background: rgba(255,255,255,.055) !important; color: rgba(244,255,247,.82) !important; font: 12px/1.4 Arial, sans-serif !important; }
@@ -3879,6 +4539,9 @@
         
         .rtst-actions, .rtst-modal-actions { flex-direction: column !important; gap: 8px !important; }
         .rtst-actions button, .rtst-modal-actions button, .rtst-modal-actions > div { width: 100% !important; }
+        .rtst-actions.rtst-personal-list-buttons, .rtst-actions.rtst-backup-actions { flex-direction: row !important; flex-wrap: wrap !important; }
+        .rtst-actions.rtst-personal-list-buttons > button,
+        .rtst-actions.rtst-backup-actions > button { width: auto !important; min-width: 0 !important; }
         .rtst-modal-actions > div { display: flex !important; flex-direction: column !important; gap: 8px !important; }
         .rtst-actions.rtst-backup-actions .rtst-icon-actions {
           display: flex !important;
@@ -4304,6 +4967,8 @@
     root.dataset.rtstDimSearchTrash = (settings.enabled && settings.dimSearchTrash !== false) ? '1' : '0';
     root.dataset.rtstHideVideoInfo = (settings.enabled && settings.hideVideoInfo) ? '1' : '0';
     root.dataset.rtstHideComments = (settings.enabled && settings.hideComments) ? '1' : '0';
+    root.dataset.rtstShowMovieRatings = movieRatingsEnabled() ? '1' : '0';
+    root.dataset.rtstVoiceAds = voiceAdsEnabled() ? '1' : '0';
     root.dataset.rtstMarkWatched = (settings.enabled && settings.markWatchedVideos !== false) ? '1' : '0';
     root.dataset.rtstPersonalHome = (settings.enabled && settings.personalHome !== false && safePage === 'home') ? '1' : '0';
     updateDynamicCleanupStyle(cleanChromeOn);
@@ -4546,8 +5211,12 @@
     if (hideMenu) hideMenu.checked = Boolean(settings.hideSideMenuPolitics || settings.cleanRutubeChrome);
     const hideShorts = document.getElementById('rtst-hide-shorts');
     if (hideShorts) hideShorts.checked = Boolean(settings.hideShorts);
+    const voiceAdsToggle = document.getElementById('rtst-mark-voice-ads');
+    if (voiceAdsToggle) voiceAdsToggle.checked = settings.markVoiceAds !== false;
     const dimSearchTrashToggle = document.getElementById('rtst-dim-search-trash');
     if (dimSearchTrashToggle) dimSearchTrashToggle.checked = Boolean(settings.dimSearchTrash !== false);
+    const movieRatingToggle = document.getElementById('rtst-show-movie-ratings');
+    if (movieRatingToggle) movieRatingToggle.checked = settings.showMovieRatings !== false;
     const markWatchedToggle = document.getElementById('rtst-mark-watched');
     if (markWatchedToggle) markWatchedToggle.checked = Boolean(settings.markWatchedVideos !== false);
     const personalHomeToggle = document.getElementById('rtst-personal-home-toggle');
@@ -4570,6 +5239,8 @@
     if (hideCommentsToggle) hideCommentsToggle.checked = Boolean(settings.hideComments);
     const hideVideoInfoToggle = document.getElementById('rtst-hide-video-info');
     if (hideVideoInfoToggle) hideVideoInfoToggle.checked = Boolean(settings.hideVideoInfo);
+    const preferredQuality = document.getElementById('rtst-preferred-quality');
+    if (preferredQuality) preferredQuality.value = settings.preferredVideoQuality;
     const stripPlayerAdsToggle = document.getElementById('rtst-strip-player-ads');
     if (stripPlayerAdsToggle) stripPlayerAdsToggle.checked = Boolean(settings.stripPlayerAds !== false);
     const unlockContextMenuToggle = document.getElementById('rtst-unlock-context-menu');
@@ -4586,11 +5257,35 @@
     
     const wordCount = document.getElementById('rtst-word-count');
     if (wordCount) wordCount.textContent = `(${settings.userWords.length})`;
+    const allowedCount = document.getElementById('rtst-allowed-count');
+    if (allowedCount) allowedCount.textContent = `(${settings.userAllowedChannels.length})`;
+    syncWhitelistOnlyControl();
     updateMovieCacheStatusText();
     syncSettingsIndicators();
     syncPerformanceModeStatus();
     syncRootFlags();
     
+  }
+
+  function syncWhitelistOnlyControl() {
+    const checkbox = document.getElementById('rtst-whitelist-only');
+    if (!checkbox) return;
+    checkbox.disabled = !settings.userAllowedChannels.length;
+    checkbox.checked = whitelistOnlyActive();
+    const label = checkbox.closest('label');
+    if (label) {
+      label.title = checkbox.disabled ? 'Сначала добавьте хотя бы один канал в белый список' :
+        'Показывать видео только каналов из белого списка';
+      label.classList.toggle('rtst-whitelist-disabled', checkbox.disabled);
+    }
+  }
+
+  function setWhitelistOnly(checked) {
+    const next = checked === true && settings.userAllowedChannels.length > 0;
+    if (settings.whitelistOnly === next) { syncWhitelistOnlyControl(); return; }
+    settings.whitelistOnly = next;
+    invalidateWhitelistResults();
+    saveSettings(); syncPanel(); rescanNow();
   }
 
   function hasEridMarker(value) {
@@ -4707,7 +5402,18 @@
       if (event.storageArea !== localStorage) return;
       if (event.key === STORE_KEY && event.newValue) {
         try {
-          const enabled = JSON.parse(event.newValue).contributeCommunitySignals;
+          const saved = JSON.parse(event.newValue);
+          if (Array.isArray(saved.userAllowedChannels)) {
+            const allowed = normalizeAllowedChannels(saved.userAllowedChannels);
+            const nextMode = saved.whitelistOnly === true && allowed.length > 0;
+            if (JSON.stringify(allowed) !== JSON.stringify(settings.userAllowedChannels) || settings.whitelistOnly !== nextMode) {
+              settings.userAllowedChannels = allowed;
+              settings.whitelistOnly = nextMode;
+              invalidateWhitelistResults();
+              syncPanel(); rescanNow();
+            }
+          }
+          const enabled = saved.contributeCommunitySignals;
           if (typeof enabled !== 'boolean' || enabled === settings.contributeCommunitySignals) return;
           settings.contributeCommunitySignals = enabled;
           const checkbox = document.getElementById('rtst-community-contribute');
@@ -4733,10 +5439,24 @@
         rescanNow();
         return;
       }
+      if (target.id === 'rtst-whitelist-only') { setWhitelistOnly(target.checked); return; }
       if (target.id === 'rtst-show-hidden') { settings.showHidden = target.checked; saveSettings(); applyHiddenVisibility(); }
       if (target.id === 'rtst-hide-menu') { settings.hideSideMenuPolitics = target.checked; settings.cleanRutubeChrome = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-hide-shorts') { settings.hideShorts = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-dim-search-trash') { settings.dimSearchTrash = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
+      if (target.id === 'rtst-mark-voice-ads') {
+        settings.markVoiceAds = target.checked;
+        movieSmartRuntime.resolved.clear();
+        saveSettings(); syncRootFlags(); rescanNow();
+      }
+      if (target.id === 'rtst-show-movie-ratings') {
+        settings.showMovieRatings = target.checked;
+        movieSmartRuntime.resolved.clear();
+        saveSettings();
+        syncRootFlags();
+        if (settings.enabled) syncMovieRatingSurfaces();
+        return;
+      }
       if (target.id === 'rtst-mark-watched') { settings.markWatchedVideos = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-personal-home-toggle') { settings.personalHome = target.checked; saveSettings(); if (!target.checked) removePersonalHome(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-hide-watched-personal-home') {
@@ -4762,6 +5482,13 @@
       if (target.id === 'rtst-disable-autoplay') { settings.disableAutoplay = target.checked; saveSettings(); scanAutoplayVideos(); }
       if (target.id === 'rtst-hide-comments') { settings.hideComments = target.checked; saveSettings(); rescanNow(); }
       if (target.id === 'rtst-hide-video-info') { settings.hideVideoInfo = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
+      if (target.id === 'rtst-preferred-quality') {
+        if (!PLAYER_QUALITY_OPTIONS.includes(target.value)) return;
+        settings.preferredVideoQuality = target.value;
+        saveSettings();
+        preferredQualityController?.applyNow();
+        return;
+      }
       if (target.id === 'rtst-strip-player-ads') { settings.stripPlayerAds = target.checked; saveSettings(); syncRootFlags(); rescanNow(); }
       if (target.id === 'rtst-unlock-context-menu') { settings.unlockContextMenu = target.checked; saveSettings(); syncRootFlags(); installRutubeContextMenuUnlocker(); rescanNow(); }
       if (target.id === 'rtst-swipe-video-volume') { settings.swipeVideoVolume = target.checked; saveSettings(); syncRootFlags(); installMobileVideoVolumeSwipe(); }
@@ -4865,9 +5592,14 @@
       if (action === 'block-card-channel') {
         event.preventDefault(); event.stopPropagation();
         const channel = actionEl.dataset.rtstChannel || '';
-        if (channel) blockChannel(channel, { channelId: actionEl.dataset.rtstChannelId || '' });
-        const card = actionEl.closest('[data-rtst-card="1"]');
-        if (card) hideElement(card, `канал: ${channel}`);
+        const channelId = actionEl.dataset.rtstChannelId || '';
+        // Щит на разрешённой карточке открывает белый список, не скрывает
+        // карточку и не отправляет противоречащий разрешению сигнал.
+        if (channelIsAllowed(channel, channelId)) { openListModal('allowed'); return; }
+        if (channel && blockChannel(channel, { channelId })) {
+          const card = actionEl.closest('[data-rtst-card="1"]');
+          if (card) hideElement(card, `канал: ${channel}`);
+        }
         return;
       }
       if (action === 'rate-card-video') {
@@ -4913,7 +5645,7 @@
       if (action === 'add-channel') {
         const input = document.getElementById('rtst-add-input');
         const value = input ? input.value.trim() : '';
-        if (value) { blockChannel(value); input.value = ''; }
+        if (value && blockChannel(value)) input.value = '';
         return;
       }
       if (action === 'add-word') {
@@ -4922,10 +5654,18 @@
         if (value) { addUserWord(value); input.value = ''; }
         return;
       }
+      if (action === 'allow-channel') {
+        const input = document.getElementById('rtst-add-input');
+        const value = input ? input.value.trim() : '';
+        if (value && allowChannel(value)) input.value = '';
+        return;
+      }
       if (action === 'reset-user') {
         for (const value of settings.userChannels) queueCommunitySignal({ type: 'block_channel', value: 0, channel_name: value });
         for (const value of settings.userWords) queueCommunitySignal({ type: 'block_word', active: 0, value });
-        settings.userChannels = []; settings.userWords = []; saveSettings(); syncPanel();
+        settings.userChannels = []; settings.userWords = []; settings.userAllowedChannels = []; settings.whitelistOnly = false;
+        invalidateWhitelistResults();
+        saveSettings(); syncPanel();
         toast('Личные списки очищены.'); rescanNow();
         return;
       }
@@ -4949,17 +5689,19 @@
           <div class="rtst-section">
             <div class="rtst-section-title">Лента и меню</div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-show-hidden"> показывать отфильтрованные карточки RUTUBE полупрозрачными</label></div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-menu"> очищать боковое меню, шапку и промо-блоки</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-menu"> очищать боковое меню, шапку, промо-блоки, опросы и обучающие подсказки</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-shorts"> скрывать Shorts</label></div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-dim-search-trash"> помечать нежелательные результаты в поиске</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-dim-search-trash"> приглушать нерелевантные и подозрительные результаты поиска</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-mark-voice-ads"> помечать рекламу в описании и понижать приоритет</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-mark-watched"> запоминать ход просмотра и отмечать просмотренное</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-show-movie-ratings"> добавлять рейтинги на карточки и учитывать их в подборе</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-personal-home-toggle"> персональная главная по интересам</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-watched-personal-home"> скрывать просмотренное из рекомендаций, кроме роликов с отметкой «Интересно»</label></div>
           </div>
 
           <div class="rtst-section">
             <div class="rtst-section-title">Страница просмотра</div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-clean-watch"> скрывать рекомендации и промо-блоки вокруг видео</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-clean-watch"> скрывать рекомендации вокруг видео и при паузе, промо-блоки</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-video-info"> скрывать название, описание и информацию о видео</label></div>
 			<div class="rtst-row"><label><input type="checkbox" id="rtst-hide-comments"> скрывать комментарии</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-disable-autoplay"> отключать автовоспроизведение</label></div>
@@ -4968,6 +5710,21 @@
 
           <div class="rtst-section">
             <div class="rtst-section-title">Плеер</div>
+            <div class="rtst-row rtst-quality-row">
+              <label for="rtst-preferred-quality">Качество видео</label>
+              <select id="rtst-preferred-quality">
+                <option value="default">По умолчанию</option>
+                <option value="auto">Авто</option>
+                <option value="2160">2160p (4K)</option>
+                <option value="1440">1440p (2K)</option>
+                <option value="1080">1080p (Full HD)</option>
+                <option value="720">720p (HD)</option>
+                <option value="480">480p</option>
+                <option value="360">360p</option>
+                <option value="240">240p</option>
+                <option value="144">144p</option>
+              </select>
+            </div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-strip-player-ads"> убирать рекламу в плеере (по возможности)</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-vpn-popup"> скрывать VPN/прокси-плашку</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-unlock-context-menu"> включить системное меню по правой кнопке</label></div>
@@ -4992,23 +5749,26 @@
           </div>
 
           <div class="rtst-section">
-            <div class="rtst-section-title">Добавить в личный чёрный список</div>
-            <input type="text" id="rtst-add-input" placeholder="слово или фраза">
-            <div class="rtst-actions">
-              <button type="button" class="rtst-mini-btn" data-rtst-action="add-channel">Добавить канал</button>
-              <button type="button" class="rtst-mini-btn" data-rtst-action="add-word">Добавить фразу</button>
+            <div class="rtst-section-title">Добавить в личные списки</div>
+            <input type="text" id="rtst-add-input" placeholder="Название канала, фраза или ссылка для белого списка">
+            <div class="rtst-actions rtst-personal-list-buttons">
+              <button type="button" class="rtst-mini-btn" data-rtst-action="add-channel">Канал в ЧС</button>
+              <button type="button" class="rtst-mini-btn" data-rtst-action="add-word">Фразу в ЧС</button>
+              <button type="button" class="rtst-mini-btn" data-rtst-action="allow-channel">В белый список</button>
             </div>
           </div>
 
           <div class="rtst-section">
             <div class="rtst-section-title">Личные списки и резервная копия</div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-whitelist-only"${settings.userAllowedChannels.length ? '' : ' disabled'}${whitelistOnlyActive() ? ' checked' : ''}> Только белый список</label></div>
             <div class="rtst-actions rtst-backup-actions">
-              <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="channels" title="Открыть список каналов">Каналы <span class="rtst-count" id="rtst-channel-count"></span></button>
-              <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="words" title="Открыть список фраз">Фразы <span class="rtst-count" id="rtst-word-count"></span></button>
+              <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="channels" title="Открыть ЧС каналов">Каналы ЧС <span class="rtst-count" id="rtst-channel-count"></span></button>
+              <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="words" title="Открыть ЧС фраз">Фразы ЧС <span class="rtst-count" id="rtst-word-count"></span></button>
+              <button type="button" class="rtst-mini-btn" data-rtst-action="open-list-modal" data-rtst-list="allowed" title="Открыть белый список каналов">Белый список <span class="rtst-count" id="rtst-allowed-count"></span></button>
               <div class="rtst-icon-actions" aria-label="Импорт, экспорт и очистка списков">
                 <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="export-settings" title="Экспортировать настройки и списки" aria-label="Экспортировать настройки и списки">${rtstTablerIconSvg('download')}</button>
                 <button type="button" class="rtst-mini-btn rtst-mini-icon-btn" data-rtst-action="import-settings" title="Импортировать настройки и списки" aria-label="Импортировать настройки и списки">${rtstTablerIconSvg('upload')}</button>
-                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn rtst-danger" data-rtst-action="reset-user" title="Очистить личные списки" aria-label="Очистить личные списки">${rtstTablerIconSvg('trash-x')}</button>
+                <button type="button" class="rtst-mini-btn rtst-mini-icon-btn rtst-danger" data-rtst-action="reset-user" title="Очистить все личные списки (включая белый)" aria-label="Очистить все личные списки (включая белый)">${rtstTablerIconSvg('trash-x')}</button>
 				<button type="button" class="rtst-title-icon-btn" data-rtst-action="reset-view-history" title="Очистить историю просмотров" aria-label="Очистить историю просмотров">${rtstTablerIconSvg('history-off')}</button>
               </div>
               <input type="file" id="rtst-import-file" accept="application/json,.json">
@@ -5522,6 +6282,7 @@
       'brand-github': '<path d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5"/>',
       'message': '<path d="M8 9h8"/><path d="M8 13h6"/><path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"/>',
       'eye-pause': '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M13.022 17.945a9.308 9.308 0 0 1 -1.022 .055c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.195 .325 -.394 .636 -.596 .935"/><path d="M17 17v5"/><path d="M21 17v5"/>',
+      'shield-check': '<path d="M12 3l8 3v5c0 5 -3 8 -8 10c-5 -2 -8 -5 -8 -10v-5l8 -3"/><path d="M9 12l2 2l4 -4"/>',
       'eye-off': '<path d="M10.585 10.587a2 2 0 0 0 2.829 2.828"/><path d="M16.681 16.673a8.717 8.717 0 0 1 -4.681 1.327c-3.6 0 -6.6 -2 -9 -6c1.272 -2.12 2.712 -3.678 4.32 -4.674m2.86 -1.146a9.055 9.055 0 0 1 1.82 -.18c3.6 0 6.6 2 9 6c-.666 1.11 -1.379 2.067 -2.138 2.87"/><path d="M3 3l18 18"/>',
       'eye-bolt': '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M13.1 17.936a9.28 9.28 0 0 1 -1.1 .064c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/><path d="M19 16l-2 3h4l-2 3"/>',
       'input-search': '<path d="M20 11v-2a2 2 0 0 0 -2 -2h-12a2 2 0 0 0 -2 2v5a2 2 0 0 0 2 2h5"/><path d="M15 18a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/><path d="M20.2 20.2l1.8 1.8"/>',
@@ -5598,7 +6359,7 @@
       item.history = ranked.history;
       item.interest = ranked.interest;
     }
-    return list.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || (b.likes || 0) - (a.likes || 0));
+    return finalizeSearchVoiceAdRanking(list.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || (b.likes || 0) - (a.likes || 0)));
   }
 
   async function enrichMovieRutubeCandidate(candidate) {
@@ -5616,6 +6377,7 @@
     return {
       ...candidate,
       item,
+      voiceAdStatus: voiceAdsEnabled() ? mergeVoiceAdStatus(candidateVoiceAdStatus(candidate),candidateVoiceAdStatus({...candidate,item})) : 'unknown',
       authorId: extractAuthorId(item) || candidate.authorId || '',
       views: movieCandidateViews(item),
       likes: movieCandidateLikes(item),
@@ -5684,6 +6446,7 @@
   }
 
   async function resolveMovieOnRutube(movie, context = null) {
+    const filters = preparedBlockedLists();
     const cacheKey = movieSmartCacheKey(movie, context);
     const cached = movieSmartRuntime.resolved.get(cacheKey);
     if (cached && Date.now() - cached.at < MOVIE_SMART_SEARCH_CACHE_TTL_MS) return cached.value;
@@ -5708,19 +6471,27 @@
       }
     }
 
-    let candidates = [...map.values()].sort((a, b) => b.score - a.score).slice(0, Math.max(MOVIE_SMART_RESULTS_LIMIT + 2, MOVIE_SMART_DETAIL_LIMIT));
+    const preliminary = [...map.values()].sort((a, b) => b.score - a.score);
+    // Учитываем уже имеющуюся маркировку и до отсечения списка кандидатов.
+    // Это не увеличивает число существующих запросов деталей.
+    if (voiceAdsEnabled()) for (const candidate of preliminary) candidate.voiceAdStatus = candidateVoiceAdStatus(candidate);
+    let candidates = preferUnmarkedSearchVariants(preliminary).slice(0, Math.max(MOVIE_SMART_RESULTS_LIMIT + 2, MOVIE_SMART_DETAIL_LIMIT));
     const enrichCount = Math.min(MOVIE_SMART_DETAIL_LIMIT, candidates.length);
     if (enrichCount) {
       const enriched = await Promise.all(candidates.slice(0, enrichCount).map((candidate) => enrichMovieRutubeCandidate(candidate)));
       candidates = [...enriched, ...candidates.slice(enrichCount)];
     }
-    candidates = finalizeMovieRutubeRanking(candidates).slice(0, MOVIE_SMART_RESULTS_LIMIT);
+    // После уточнения метаданных автор может оказаться известен точнее.
+    candidates = finalizeMovieRutubeRanking(candidates.filter(candidate => !RutubeCandidateScorer.blockedChannel(candidate))).slice(0, MOVIE_SMART_RESULTS_LIMIT);
 
     const value = {
       best: candidates[0] || null,
       candidates,
       query: usedQuery || buildMovieQuery(movie)
     };
+    // Настройки могли измениться, пока API отвечал. Не возвращаем и не
+    // сохраняем результаты, отфильтрованные по старому белому/чёрному списку.
+    if (filters !== preparedBlockedLists()) return resolveMovieOnRutube(movie, context);
     movieSmartRuntime.resolved.set(cacheKey, { at: Date.now(), value });
     return value;
   }
@@ -5770,15 +6541,15 @@
     const match = Math.round((candidate.score || 0) * 100);
     const rank = Math.round((candidate.rankScore || candidate.score || 0) * 100);
     return `<a class="rtst-movie-result" data-favorite="${favorite ? '1' : '0'}" href="${escapeAttribute(candidate.url)}" target="_self" title="Открыть на RUTUBE">
-      ${thumb}
+      <span class="rtst-movie-result-thumb-wrap">${thumb}${voiceAdsEnabled() ? voiceAdBadgeHtml(candidateVoiceAdStatus(candidate)) : ''}</span>
       <span class="rtst-movie-result-main">
         <span class="rtst-movie-result-title">${escapeHtml(candidate.title)}</span>
         ${candidate.author ? `<span class="rtst-movie-result-author">${escapeHtml(candidate.author)}</span>` : ''}
-        <span class="rtst-movie-result-meta">${meta.map((x) => `<span>${x}</span>`).join('')}</span>
+        <span class="rtst-movie-result-meta">${movieRatingBadgeHtml(resolveMovieRating(candidate))}${meta.map((x) => `<span>${x}</span>`).join('')}</span>
       </span>
       <span class="rtst-movie-result-side">
         ${favorite ? '<span class="rtst-movie-result-favorite">★ фаворит</span>' : ''}
-        <span class="rtst-movie-result-rank">совпадение ${match}% · приоритет ${rank}%</span>
+        <span class="rtst-movie-result-rank">совпадение ${match}% · ${candidate.voiceAdOrderAdjusted ? 'базовый приоритет' : 'приоритет'} ${rank}%</span>
       </span>
     </a>`;
   }
@@ -5897,8 +6668,7 @@
   function scorePersonalHomeSearchCandidate(raw, query, evidence = {}) {
     const candidate = RutubeCandidateScorer.normalize(raw, { source: 'search', queryKey: evidence.queryKey || query });
     if (!candidate) return null;
-    if (RutubeCandidateScorer.blockedChannel(candidate)) return null;
-    if (containsBlocked(`${candidate.title} ${candidate.author || ''}`, allBlockedWords())) return null;
+    if (RutubeCandidateScorer.blocked(candidate)) return null;
     if (settings.hideShorts) {
       const shortText = normalize([candidate.url, candidate.item && candidate.item.type, candidate.item && candidate.item.content_type, candidate.item && candidate.item.video_type].filter(Boolean).join(' '));
       if (/\/shorts?\//i.test(String(candidate.url || '')) || /(?:^|\s)shorts?(?:\s|$)/i.test(shortText)) return null;
@@ -5939,10 +6709,11 @@
         ));
       }
     }
-    return list.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || (b.likes || 0) - (a.likes || 0));
+    return finalizeSearchVoiceAdRanking(list.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || (b.likes || 0) - (a.likes || 0)));
   }
 
   async function resolvePersonalHomeSearch(query) {
+    const filters = preparedBlockedLists();
     const queries = personalHomeSearchQueries(query);
     const map = new Map();
     let answered = false;
@@ -5964,6 +6735,7 @@
         map.set(key, old ? RutubeCandidateScorer.mergeEvidence(old, candidate) : candidate);
       });
     }
+    if (filters !== preparedBlockedLists()) return resolvePersonalHomeSearch(query);
     if (!answered && lastError) throw lastError;
     const candidates = finalizePersonalHomeSearchRanking([...map.values()]).slice(0, PERSONAL_HOME_SEARCH_RESULTS_LIMIT);
     return { query: String(query || '').trim(), candidates };
@@ -5979,7 +6751,7 @@
       ? '<div class="rtst-movie-results-note" style="padding:14px 0">Ищу и сортирую результаты…</div>'
       : rows
         ? `<div class="rtst-movie-results-list">${rows}</div>`
-        : `<div class="rtst-movie-results-note" style="padding:14px 0">${escapeHtml(error || 'Подходящих результатов не найдено.')}</div>`;
+        : `<div class="rtst-movie-results-note" style="padding:14px 0">${escapeHtml(error || 'Подходящие видео не найдены')}</div>`;
     modal.innerHTML = `
       <div class="rtst-modal rtst-movie-results-modal" role="dialog" aria-modal="true">
         <div class="rtst-modal-head">
@@ -5992,6 +6764,7 @@
         <div class="rtst-modal-body">
           ${status}
           <div class="rtst-movie-results-footer">
+            ${list && !list.length ? googleFallbackLinkHtml(query) : ''}
             <button type="button" data-rtst-action="movie-search" data-rtst-query="${escapeAttribute(query)}">Обычный поиск RUTUBE</button>
           </div>
         </div>
@@ -6393,6 +7166,7 @@
     movieCache.batches = new Map(Object.entries(batches || {}));
     movieCache.source = payload.source;
     movieCache.savedAt = payload.savedAt;
+    if (movieRatingsEnabled()) scheduleScan('movie-ratings-db', 120);
   }
 
   async function fetchAndSaveMovieDb() {
@@ -6747,6 +7521,16 @@
     });
   }
 
+  // Общий Google-поиск по исходной строке, в отличие от поиска
+  // по базе «Что посмотреть», который намеренно ограничен rutube.ru.
+  // Никаких внешних запросов до действия пользователя.
+  function googleFallbackLinkHtml(query) {
+    const clean = String(query || '').trim();
+    if (!clean) return '';
+    const url = 'https://www.google.com/search?' + new URLSearchParams({q:clean}).toString();
+    return `<a class="rtst-google-fallback" href="${escapeAttribute(url)}" target="_blank" rel="noopener noreferrer" title="Открыть поиск в новой вкладке">${rtstTablerIconSvg('brand-google')}<span>Искать в Google</span></a>`;
+  }
+
   function openGoogleMovieSearch(query) {
     const clean = String(query || '').trim();
     if (!clean) { toast('Поисковый запрос пуст.'); return; }
@@ -6776,9 +7560,11 @@
   function openListModal(type) {
     closeModal();
     const isWords = type === 'words';
-    const title = isWords ? 'Слова и фразы' : 'Скрытые каналы';
-    const hint = isWords ? 'По одному слову или фразе в строке.' : 'По одному названию канала в строке.';
-    const values = isWords ? settings.userWords : settings.userChannels;
+    const isAllowed = type === 'allowed';
+    const listType = isAllowed ? 'allowed' : isWords ? 'words' : 'channels';
+    const title = isAllowed ? 'Белый список каналов' : isWords ? 'Слова и фразы' : 'Скрытые каналы';
+    const hint = isAllowed ? 'По одному названию канала, ссылке на канал RUTUBE или id:123456 в строке. Имеет приоритет над всеми ЧС, включая фразы. Хранится только у вас.' : isWords ? 'По одному слову или фразе в строке.' : 'По одному названию канала в строке.';
+    const values = isAllowed ? settings.userAllowedChannels : isWords ? settings.userWords : settings.userChannels;
 
     const modal = document.createElement('div');
     modal.className = 'rtst-modal-backdrop';
@@ -6792,9 +7578,9 @@
           <textarea id="rtst-modal-list" spellcheck="false">${escapeHtml(values.join('\n'))}</textarea>
           <div class="rtst-modal-actions">
             <div>
-              <button type="button" data-rtst-action="modal-save-list" data-rtst-list="${isWords ? 'words' : 'channels'}">Сохранить список</button>
+              <button type="button" data-rtst-action="modal-save-list" data-rtst-list="${listType}">Сохранить список</button>
             </div>
-            <button type="button" class="rtst-danger" data-rtst-action="modal-clear-list" data-rtst-list="${isWords ? 'words' : 'channels'}">Очистить этот список</button>
+            <button type="button" class="rtst-danger" data-rtst-action="modal-clear-list" data-rtst-list="${listType}">Очистить этот список</button>
           </div>
         </div>
       </div>
@@ -6810,6 +7596,17 @@
   function saveListFromModal(type) {
     const textarea = document.getElementById('rtst-modal-list');
     const values = linesFromTextarea(textarea && textarea.value);
+    if (type === 'allowed') {
+      if (values.some(value => !allowedChannelEntry(value))) {
+        toast('Укажите полное название, ссылку на канал RUTUBE или id:123456.');
+        return;
+      }
+      settings.userAllowedChannels = normalizeAllowedChannels(values);
+      if (!settings.userAllowedChannels.length) settings.whitelistOnly = false;
+      invalidateWhitelistResults();
+      saveSettings(); syncPanel(); closeModal(); toast('Белый список сохранён.'); rescanNow();
+      return;
+    }
     const before = type === 'words' ? [...settings.userWords] : [...settings.userChannels];
     const beforeMap = new Map(before.map((x) => [normalize(x), x]));
     const afterMap = new Map(values.map((x) => [normalize(x), x]));
@@ -6824,46 +7621,90 @@
       else queueCommunitySignal({ type: 'block_channel', value: 0, channel_name: value });
     }
     if (type === 'words') settings.userWords = values; else settings.userChannels = values;
-    personalHomeRuntime.builtAt = 0; personalHomeRuntime.html = ''; personalHomeRuntime.renderToken = '';
-    clearPersonalHomeRenderCache();
+    invalidatePersonalFilterResults();
     saveSettings(); syncPanel(); closeModal(); toast('Список сохранён.'); rescanNow();
   }
 
   function clearListFromModal(type) {
+    if (type === 'allowed') {
+      settings.userAllowedChannels = [];
+      settings.whitelistOnly = false;
+      invalidateWhitelistResults();
+      saveSettings(); syncPanel(); closeModal(); toast('Белый список очищен.'); rescanNow();
+      return;
+    }
     const before = type === 'words' ? [...settings.userWords] : [...settings.userChannels];
     for (const value of before) {
       if (type === 'words') queueCommunitySignal({ type: 'block_word', active: 0, value });
       else queueCommunitySignal({ type: 'block_channel', value: 0, channel_name: value });
     }
     if (type === 'words') settings.userWords = []; else settings.userChannels = [];
-    personalHomeRuntime.builtAt = 0; personalHomeRuntime.html = ''; personalHomeRuntime.renderToken = '';
-    clearPersonalHomeRenderCache();
+    invalidatePersonalFilterResults();
     saveSettings(); syncPanel(); closeModal(); toast(type === 'words' ? 'Список фраз очищен.' : 'Список каналов очищен.'); rescanNow();
   }
 
   function escapeHtml(value) { return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function linesFromTextarea(value) { return unique(String(value || '').split('\n').map((line) => line.trim()).filter(Boolean)); }
 
+  function invalidatePersonalFilterResults() {
+    clearPersonalHomeRenderCache();
+    movieSmartRuntime.resolved.clear();
+  }
+
+  function invalidateWhitelistResults() {
+    invalidatePersonalFilterResults();
+    // Уже показанная собственная лента не должна оставаться с чужими
+    // каналами, пока новый запрос выполняется или завершился ошибкой.
+    if (whitelistOnlyActive()) {
+      const root = document.getElementById('rtst-personal-home');
+      if (root) { root.replaceChildren(); root.removeAttribute('data-rtst-home-render-token'); root.removeAttribute('data-rtst-home-rendered'); }
+    }
+    // Закрываем устаревшие выдачи, в том числе ещё загружающиеся модалки.
+    document.querySelectorAll('.rtst-movie-results-backdrop').forEach(el => el.remove());
+    // Перестраиваем ссылки предложенных следующих серий, не текущий ролик.
+    seriesRuntime.requestToken += 1;
+    seriesRuntime.currentVideoId = '';
+    seriesRuntime.result = null;
+    removeSeriesNavigator();
+  }
+
+  function allowChannel(value) {
+    const entry = allowedChannelEntry(value);
+    if (!entry) {
+      toast('Укажите полное название, ссылку на канал RUTUBE или id:123456.');
+      return false;
+    }
+    const next = normalizeAllowedChannels([...settings.userAllowedChannels, entry.value]);
+    if (next.length === settings.userAllowedChannels.length) {
+      toast('Канал уже в белом списке.');
+      return true;
+    }
+    settings.userAllowedChannels = next;
+    // Старые ЧС и облачные сигналы не изменяем: исключение личное.
+    invalidateWhitelistResults();
+    saveSettings(); syncPanel(); toast(`В белом списке: ${entry.value}`); rescanNow();
+    return true;
+  }
+
   function blockChannel(channel, meta = {}) {
     const clean = String(channel || '').trim();
-    if (!clean) return;
+    if (!clean) return false;
+    if (channelIsAllowed(clean, meta.channelId)) {
+      toast('Канал в белом списке. Удалите его оттуда, чтобы скрыть.');
+      return false;
+    }
     settings.userChannels = unique([...settings.userChannels, clean]);
-    personalHomeRuntime.builtAt = 0;
-    personalHomeRuntime.html = '';
-    personalHomeRuntime.renderToken = '';
-    clearPersonalHomeRenderCache();
+    invalidatePersonalFilterResults();
     queueCommunitySignal({ type: 'block_channel', value: 1, channel_name: clean, channel_id: String(meta.channelId || '') });
     saveSettings(); syncPanel(); toast(`Канал скрыт: ${clean}`); rescanNow();
+    return true;
   }
 
   function addUserWord(word) {
     const clean = String(word || '').trim();
     if (!clean) return;
     settings.userWords = unique([...settings.userWords, clean]);
-    personalHomeRuntime.builtAt = 0;
-    personalHomeRuntime.html = '';
-    personalHomeRuntime.renderToken = '';
-    clearPersonalHomeRenderCache();
+    invalidatePersonalFilterResults();
     queueCommunitySignal({ type: 'block_word', active: 1, value: clean });
     saveSettings(); syncPanel(); toast(`Фраза добавлена: ${clean}`); rescanNow();
   }
@@ -6950,6 +7791,7 @@
     const cleanId = String(videoId || '').trim();
     if (!cleanId || cleanId === lastVideoContextId) return;
     lastVideoContextId = cleanId;
+    preferredQualityController?.contextChanged();
     currentManualPlayback();
 
     // Переход по серии внутри штатного плейлиста RUTUBE может происходить без
@@ -7578,6 +8420,7 @@
     const currentAuthorId = String(context.authorId || '');
     const authorId = extractAuthorId(item);
     const sameAuthor = Boolean(currentAuthorId && authorId && currentAuthorId === authorId);
+    if (whitelistOnlyActive() && candidateBlacklistReason({ item, authorId, author: movieCandidateAuthorName(item) }, false)) return null;
 
     // Совпавшее локализованное название недостаточно, если оригинальные
     // названия противоречат друг другу. Не даём «Ковчег / El barco»
@@ -8282,9 +9125,9 @@
         hideShorts: settings.hideShorts, cleanRutubeChrome: settings.cleanRutubeChrome,
         cleanWatchPage: settings.cleanWatchPage, disableAutoplay: settings.disableAutoplay, hideComments: settings.hideComments,
         hideVideoInfo: settings.hideVideoInfo, stripPlayerAds: settings.stripPlayerAds, unlockContextMenu: settings.unlockContextMenu, swipeVideoVolume: settings.swipeVideoVolume, autoFullscreenOnRotate: settings.autoFullscreenOnRotate, hideVpnPopup: settings.hideVpnPopup, dimSearchTrash: settings.dimSearchTrash, markWatchedVideos: settings.markWatchedVideos, seriesNavigator: settings.seriesNavigator, personalHome: settings.personalHome, hideWatchedPersonalHome: settings.hideWatchedPersonalHome,
-        useCommunityFilter: settings.useCommunityFilter, contributeCommunitySignals: settings.contributeCommunitySignals,
-        performanceMode: settings.performanceMode,
-        blockedChannels: settings.blockedChannels, blockedWords: settings.blockedWords, userChannels: settings.userChannels, userWords: settings.userWords
+        useCommunityFilter: settings.useCommunityFilter, contributeCommunitySignals: settings.contributeCommunitySignals, showMovieRatings: settings.showMovieRatings, markVoiceAds: settings.markVoiceAds,
+        performanceMode: settings.performanceMode, preferredVideoQuality: settings.preferredVideoQuality,
+        blockedChannels: settings.blockedChannels, blockedWords: settings.blockedWords, userChannels: settings.userChannels, userWords: settings.userWords, userAllowedChannels: settings.userAllowedChannels, whitelistOnly: whitelistOnlyActive()
       },
       videoInterest: loadVideoInterestStore()
     };
@@ -8309,7 +9152,12 @@
 
   function importSettingsData(data) {
     const src = data && data.settings ? data.settings : data;
+    const previousQuality = settings.preferredVideoQuality;
+    const previousWhitelist = settings.userAllowedChannels;
+    const previousMode = whitelistOnlyActive();
     settings = mergeSettings(src, settings);
+    if (previousMode !== whitelistOnlyActive() || JSON.stringify(previousWhitelist) !== JSON.stringify(settings.userAllowedChannels)) invalidateWhitelistResults();
+    if (settings.preferredVideoQuality !== previousQuality) preferredQualityController?.applyNow();
     if (data && data.videoInterest && typeof data.videoInterest === 'object' && !Array.isArray(data.videoInterest)) saveVideoInterestStore(data.videoInterest);
     clearPersonalHomeRenderCache();
     movieSmartRuntime.resolved.clear();
@@ -8375,11 +9223,13 @@
   }
 
   function clearAllMarks() {
+    clearNativeSearchNotice();
+    clearNativeSearchVoiceAds(document);
     if (!settings.enabled || settings.seriesNavigator === false || !isVideoPage()) removeSeriesNavigator();
     if (!settings.enabled || !(settings.cleanRutubeChrome || settings.hideSideMenuPolitics)) restorePrimaryMenu();
     document.querySelectorAll('.rtst-hidden,.rtst-dim,.rtst-chrome-hidden,.rtst-view-hidden,.rtst-player-ad-hidden,.rtst-showcase-banner-hidden,.rtst-search-trash,.rtst-search-shorts-hidden,[data-rtst-search-trash="1"],[data-rtst-search-shorts="1"]').forEach((el) => {
       el.classList.remove('rtst-hidden', 'rtst-dim', 'rtst-view-hidden', 'rtst-chrome-hidden', 'rtst-player-ad-hidden', 'rtst-showcase-banner-hidden', 'rtst-search-trash', 'rtst-search-shorts-hidden');
-      el.removeAttribute('data-rtst-hidden'); el.removeAttribute('data-rtst-hide-target');
+      el.removeAttribute('data-rtst-hidden'); el.removeAttribute('data-rtst-hide-target'); el.removeAttribute('data-rtst-whitelist-hidden');
       el.removeAttribute('data-rtst-reason'); el.removeAttribute('data-rtst-chrome-hidden'); el.removeAttribute('data-rtst-view-hidden');
       el.removeAttribute('data-rtst-player-ad-hidden'); el.removeAttribute('data-rtst-showcase-banner-hidden'); el.removeAttribute('data-rtst-background-mode-hidden'); el.removeAttribute('data-rtst-search-trash'); el.removeAttribute('data-rtst-search-trash-reason'); el.removeAttribute('data-rtst-search-shorts'); el.removeAttribute('data-rtst-skip-clicked');
     });
@@ -8416,6 +9266,7 @@
         el.classList.remove('rtst-hidden', 'rtst-dim', 'rtst-view-hidden', 'rtst-chrome-hidden', 'rtst-player-ad-hidden', 'rtst-showcase-banner-hidden', 'rtst-search-trash', 'rtst-search-shorts-hidden');
         el.removeAttribute('data-rtst-hidden');
         el.removeAttribute('data-rtst-hide-target');
+        el.removeAttribute('data-rtst-whitelist-hidden');
         el.removeAttribute('data-rtst-reason');
         el.removeAttribute('data-rtst-card');
         el.removeAttribute('data-rtst-chrome-hidden');
@@ -9404,10 +10255,12 @@
     hideOnboardingInventoryPopups(document);
     hideEridAds(document);
     scanAutoplayVideos();
+    markInstructionHints();
     if (isEmbeddedRutubePlayer()) return;
 
     if (!settings.enabled) { removePersonalHome(); clearAllMarks(); return; }
 
+    syncMovieRatingSurfaces();
     addHomeButtonNearSubscribe();
     syncNativeVideoReactionButtons();
     syncSeriesNavigator();
@@ -9417,6 +10270,7 @@
     if (!(isHomePage() || isHomeFeedPage()) || settings.personalHome === false) removePersonalHome();
 
     if (isMyPage()) {
+      if (whitelistOnlyActive()) scanCards({ incremental: !urlChanged && /^(?:mutation|max-latency:mutation)/.test(reason) });
       if (settings.hideSideMenuPolitics || settings.cleanRutubeChrome) {
         scanNavigationLinks();
         cleanRutubeChrome();
@@ -9483,8 +10337,14 @@
     const scope = root && root.querySelectorAll ? root : document;
     try {
       scope.querySelectorAll('.rtst-search-shorts-hidden,[data-rtst-search-shorts="1"]').forEach((el) => {
-        el.classList.remove('rtst-search-shorts-hidden', 'rtst-hidden', 'rtst-dim');
+        el.classList.remove('rtst-search-shorts-hidden');
         el.removeAttribute('data-rtst-search-shorts');
+        if (el.dataset.rtstWhitelistHidden === '1') {
+          Dom.setReason(el, 'вне белого списка');
+          Dom.applyHiddenMode(el);
+          return;
+        }
+        el.classList.remove('rtst-hidden', 'rtst-dim');
         el.removeAttribute('data-rtst-hidden');
         el.removeAttribute('data-rtst-hide-target');
         el.removeAttribute('data-rtst-reason');
@@ -9538,6 +10398,9 @@
 
     Dom.qsa('a[href*="/shorts/"]').forEach((link) => {
       if (!link || isRtstUiElement(link) || link.closest('[data-rtst-search-shorts="1"]')) return;
+      // Карусели уже скрыты целиком CSS, включая вновь подгруженные.
+      // Индивидуальный безопасный фильтр остаётся для отдельных Shorts.
+      if (link.closest('.search-result-module__shortsCarouselWrapper, .search-result-module__shortsCarouselWrapperMobile, .search-result-module__shortsCarouselWrapperDesktop')) return;
       const card = findCard(link);
       const target = findSearchShortsHideTarget(card, link);
       if (!target) return;
@@ -9551,72 +10414,427 @@
     });
   }
 
-  function getSearchTrashReason(info) {
-    if (!settings.dimSearchTrash || !isSearchPage() || !info) return '';
+  // Обычный поиск ориентирован на фильмы и сериалы, но фильтр лишь
+  // приглушает карточки. Короткометражки, клипы и короткие серии доступны.
+  const SEARCH_TRASH_SHORT_SECONDS = 15 * 60;
+  const SEARCH_TRASH_NATIVE_CARD = '.search-video-card-module__desktop, .search-video-card-module__mobile';
+  const SEARCH_TRASH_FALLBACK_CARD = '[data-pos-num], .wdp-card-wrapper-module__wrapper, [class*="card-wrapper" i], [class*="CardWrapper" i]';
+  const SEARCH_TRASH_DURATION_BADGE = '.wdp-card-video-options-module__duration, [data-testid="video-duration"], [data-testid="duration"]';
+  const SEARCH_TRASH_CAROUSEL = '.search-result-module__shortsCarouselWrapper, .search-result-module__shortsCarouselWrapperMobile, .search-result-module__shortsCarouselWrapperDesktop, .shorts-carousel-module__wrapper';
 
-    const title = normalize(info.title || '');
-    const text = normalize(info.text || '');
-    const haystack = `${title} ${text}`;
+  function searchTrashDurationSeconds(card) {
+    // Только штатный бейдж конкретного видео. Нельзя брать первую
+    // попавшуюся временную метку из описания, дату публикации или возраст.
+    const node = card?.querySelector(SEARCH_TRASH_DURATION_BADGE);
+    const raw = String(node?.textContent || '').trim();
+    if (!/^\d{1,3}:[0-5]\d(?::[0-5]\d)?$/.test(raw)) return null;
+    const seconds = raw.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+    return seconds > 0 ? seconds : null;
+  }
 
-    if (haystack.includes('стоит ли смотреть')) return 'стоит ли смотреть';
-
+  function searchTrashTitleReason(raw) {
+    const title = normalize(raw);
+    if (!title) return '';
     const patterns = [
-      { label: 'обзор', re: /(^|[^a-zа-я0-9])обзор(?:ы|ов|а|е)?([^a-zа-я0-9]|$)/i },
-      { label: 'трейлер', re: /(^|[^a-zа-я0-9])трейлер(?:ы|ов|а|е)?([^a-zа-я0-9]|$)/i },
-      { label: 'отзыв', re: /(^|[^a-zа-я0-9])отзыв(?:ы|ов|а|е)?([^a-zа-я0-9]|$)/i },
-      { label: 'разбор', re: /(^|[^a-zа-я0-9])разбор(?:ы|ов|а|е)?([^a-zа-я0-9]|$)/i }
+      ['трейлер', /(?:^|[^\p{L}\p{N}])(?:трейлер(?:ы|ов|а|е|ом|у|ами|ах)?|trailers?)(?=$|[^\p{L}\p{N}])/iu],
+      ['тизер', /(?:^|[^\p{L}\p{N}])(?:тизер(?:ы|ов|а|е|ом|у)?|teasers?)(?=$|[^\p{L}\p{N}])/iu],
+      ['обзор', /(?:^|[^\p{L}\p{N}])(?:обзор(?:ы|ов|а|е|ом|у)?|кинообзор(?:ы|ов|а)?|reviews?)(?=$|[^\p{L}\p{N}])/iu],
+      ['отзыв', /(?:^|[^\p{L}\p{N}])отзыв(?:ы|ов|а|е|ом|у)?(?=$|[^\p{L}\p{N}])/iu],
+      ['разбор', /(?:^|[^\p{L}\p{N}])разбор(?:ы|ов|а|е|ом|у)?(?=$|[^\p{L}\p{N}])/iu],
+      ['стоит ли смотреть', /(?:^|[^\p{L}\p{N}])стоит\s+ли\s+смотреть(?=$|[^\p{L}\p{N}])/iu],
+      ['за кадром', /(?:^|[^\p{L}\p{N}])(?:за\s+кадром|за\s+кулисами|со\s+съемок|behind[\s-]+the[\s-]+scenes|featurettes?|фичурет(?:ы|ов|а)?|bts)(?=$|[^\p{L}\p{N}])/iu],
+      ['пересказ', /(?:^|[^\p{L}\p{N}])(?:пересказ(?:ы|ов|а)?|recaps?)(?=$|[^\p{L}\p{N}])/iu],
+      ['отрывок', /(?:^|[^\p{L}\p{N}])(?:отрыв(?:ок|ки|ка|ков)|фрагмент(?:ы|а|ов)?|нарезк(?:а|и|у)|clips?)(?=$|[^\p{L}\p{N}])/iu],
+      ['реакция', /(?:^|[^\p{L}\p{N}])(?:реакци(?:я|и|ю)|reactions?)(?=$|[^\p{L}\p{N}])/iu],
+      ['анонс', /(?:^|[^\p{L}\p{N}])(?:анонс(?:ы|а|ов)?|promos?)(?=$|[^\p{L}\p{N}])/iu],
+      ['интервью', /(?:^|[^\p{L}\p{N}])(?:интервью|interviews?)(?=$|[^\p{L}\p{N}])/iu],
+      ['саундтрек', /(?:^|[^\p{L}\p{N}])(?:саундтрек(?:и|а|ов)?|soundtracks?|ost)(?=$|[^\p{L}\p{N}])/iu]
     ];
+    return patterns.find(([, pattern]) => pattern.test(title))?.[0] || '';
+  }
 
-    const match = patterns.find((item) => item.re.test(haystack));
-    return match ? match.label : '';
+  function getSearchTrashReason(info, relativeThreshold = 0) {
+    if (!settings.enabled || !settings.dimSearchTrash || !isSearchPage() || !info) return '';
+    if (info.queryMatch === false) return 'Не соответствует запросу';
+    const titleReason = searchTrashTitleReason(info.title || '');
+    if (titleReason) return titleReason;
+    const duration = info.durationSeconds;
+    if (Number.isFinite(duration) && duration > 0) {
+      // Для полноразмерного видео не используем общую строку карточки:
+      // в синопсисе или имени канала вполне могут быть «трейлер», «обзор»
+      // и другие слова, не обозначающие тип самого произведения.
+      if (duration < SEARCH_TRASH_SHORT_SECONDS) return searchTrashTitleReason(info.text || '') || 'короче 15 мин';
+      if (relativeThreshold > 0 && duration < relativeThreshold) return 'короче ½ топ-3';
+      return '';
+    }
+    // Длительность не прогрузилась или это нетипичная карточка.
+    // Сохраняем прежний словесный фильтр, не считаем неизвестное время нулём.
+    return searchTrashTitleReason(info.text || '');
+  }
+
+  function clearSearchTrashMark(card) {
+    if (!card) return;
+    if (card.classList.contains('rtst-search-trash')) card.classList.remove('rtst-search-trash');
+    if (card.hasAttribute('data-rtst-search-trash')) card.removeAttribute('data-rtst-search-trash');
+    if (card.hasAttribute('data-rtst-search-trash-reason')) card.removeAttribute('data-rtst-search-trash-reason');
   }
 
   function markSearchTrashCard(card, reason) {
-    if (!card || isRtstUiElement(card) || card.dataset.rtstHidden === '1') return;
-
-    const target = findBestHideTarget(card) || card;
-    if (!target || isRtstUiElement(target) || isDangerousHideTarget(target)) return;
-
-    target.dataset.rtstSearchTrash = '1';
-    target.dataset.rtstSearchTrashReason = `мусор: ${reason}`;
-    target.classList.add('rtst-search-trash');
+    if (!card) return;
+    if (!reason) { clearSearchTrashMark(card); return; }
+    // Здесь уже выбрана собственно карточка с одним video_id. Не ищем
+    // «лучший контейнер для скрытия»: один grid item иногда содержит две
+    // версии одной карточки, а общий грид — десятки посторонних видео.
+    const label = reason.startsWith('короче ') || reason === 'Не соответствует запросу' ? reason : `мусор: ${reason}`;
+    if (card.dataset.rtstSearchTrash !== '1') card.dataset.rtstSearchTrash = '1';
+    if (card.dataset.rtstSearchTrashReason !== label) card.dataset.rtstSearchTrashReason = label;
+    if (!card.classList.contains('rtst-search-trash')) card.classList.add('rtst-search-trash');
   }
 
   function clearSearchTrashMarks(root = document) {
     const scope = root && root.querySelectorAll ? root : document;
     try {
-      scope.querySelectorAll('.rtst-search-trash,[data-rtst-search-trash="1"]').forEach((el) => {
-        el.classList.remove('rtst-search-trash');
-        el.removeAttribute('data-rtst-search-trash');
-        el.removeAttribute('data-rtst-search-trash-reason');
-      });
+      scope.querySelectorAll('.rtst-search-trash,[data-rtst-search-trash="1"]').forEach(clearSearchTrashMark);
     } catch (e) {}
   }
 
-  function scanSearchTrashCards() {
-    if (!isSearchPage()) return;
+  function searchTrashCardVideoLink(card) {
+    // Один и тот же video_id обычно встречается в ссылках на обложке
+    // и названии; это не разные ролики. Несколько разных ID — не карточка.
+    let videoId = '', primaryLink = null;
+    for (const link of card.querySelectorAll('a[href*="/video/"]')) {
+      const id = extractRutubeVideoIdFromUrl(link.href || link.getAttribute('href') || '');
+      if (!id) continue;
+      if (videoId && id !== videoId) return null;
+      videoId = id;
+      if (!primaryLink) primaryLink = link;
+    }
+    return primaryLink;
+  }
 
-    if (!settings.dimSearchTrash) {
+  function searchNativeDescription(card) {
+    for (const node of card.querySelectorAll('[class*="__description"], [data-testid="video-description"]')) {
+      if (node.getAttribute('data-testid') === 'video-description' ||
+          [...node.classList].some(name => /^(?:search-video-.*|wdp-card-description-module)__description$/.test(name))) {
+        return String(node.textContent || '');
+      }
+    }
+    return '';
+  }
+
+  function nativeSearchQuery(scope) {
+    const params = new URLSearchParams(location.search);
+    const type = normalize(params.get('content_type'));
+    const selected = scope.querySelector('[role="tab"][aria-selected="true"]');
+    const tab = normalize(selected?.textContent || selected?.getAttribute('aria-label') || '');
+    // Не выдаём «видео не найдены» при специально выбранных каналах/Shorts.
+    if (/^(?:channels?|shorts?)$/i.test(type) || /^(?:каналы|shorts|канал)$/i.test(tab)) return '';
+    const query = String(params.get('query') || '').trim();
+    return personalHomeSearchTokens(query).length ? query : '';
+  }
+
+  function nativeSearchContentTokens(query) {
+    const tokens = personalHomeSearchTokens(query);
+    // «Фильм», «смотреть онлайн» и год сами по себе не подтверждают,
+    // что найдено нужное произведение. Но если других слов нет, сохраняем
+    // первоначальные токены (например, фильм с названием «1917»).
+    const generic = /^(?:(?:19|20)\d{2}|фильм(?:ы|а|ов)?|сериал(?:ы|а|ов)?|кино|сезон(?:а|ы)?|сери[яиюй]|эпизод(?:ы|а)?|смотреть|онлайн|бесплатно|трейлер(?:ы|а)?|movie(?:s)?|film(?:s)?|series|season|episode|watch|online|full|trailer(?:s)?)$/iu;
+    const useful = tokens.filter(token => !generic.test(token));
+    return useful.length ? useful : tokens;
+  }
+
+  function nativeSearchQueryMatch(record, query, tokens) {
+    if (!query) return null;
+    // Ранжирование берём из фирменного поиска: название и имя канала,
+    // нормализация, общие слова и приблизительные совпадения основ слов.
+    // Служебные слова не должны сами создавать совпадение.
+    const meaningfulQuery = tokens.join(' ') || query;
+    if (personalHomeSearchRelevance(record, meaningfulQuery) >= PERSONAL_HOME_SEARCH_MIN_MATCH) return true;
+    // Описание иногда содержит оригинальное название или перевод, которого
+    // нет в заголовке. Принимаем совпадение всех значимых слов, а не одного
+    // случайного слова из длинного описания.
+    if (record.description && tokens.length) {
+      const descriptionTokens = personalHomeSearchTokens(record.description);
+      if (tokens.every(token => descriptionTokens.some(word => personalHomeSearchTokenMatch(token, word)))) return true;
+    }
+    // Не приглушаем карточку с ещё не загрузившимся заголовком.
+    return record.title ? false : null;
+  }
+
+  function mergeNativeSearchQueryMatches(records) {
+    const byId = new Map();
+    for (const record of records) {
+      const previous = byId.get(record.id);
+      if (record.queryMatch === true || (record.queryMatch === false && previous !== true)) byId.set(record.id, record.queryMatch);
+    }
+    // У mobile/desktop версии одной записи могут быть разные описания.
+    for (const record of records) {
+      if (byId.has(record.id)) record.queryMatch = byId.get(record.id);
+    }
+  }
+
+  function clearNativeSearchNotice() {
+    document.querySelectorAll('.rtst-search-no-matches').forEach(node => node.remove());
+  }
+
+  function nativeSearchExplicitEmpty(scope) {
+    // Ноль карточек бывает и при загрузке. Сообщение об отсутствии видео
+    // без карточек допустимо только при явном штатном сообщении.
+    if (scope === document) return false;
+    return [...scope.querySelectorAll('h1,h2,h3,p,[role="status"],[class*="empty" i],[class*="noResult" i],[class*="no-result" i]')].some(node => {
+      if (isRtstUiElement(node) || node.closest(SEARCH_TRASH_NATIVE_CARD + ',article')) return false;
+      const text = normalize(node.textContent);
+      if (text.length > 180) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && /^(?:ничего не найдено|(?:по (?:вашему )?запросу.*?)ничего не найдено|результатов не найдено|видео не найден[оы]|(?:мы )?ничего не нашли)(?:[.!]|$)/iu.test(text);
+    });
+  }
+
+  function syncNativeSearchNotice(scope, query, records) {
+    const strict = settings.whitelistOnly === true && whitelistOnlyActive();
+    const allowed = settings.enabled && (settings.dimSearchTrash || strict) && query && scope !== document;
+    const whitelistEmpty = allowed && strict && !records.length && Boolean(scope.querySelector('[data-rtst-whitelist-hidden="1"]'));
+    const none = allowed && (whitelistEmpty || (records.length ? settings.dimSearchTrash && records.every(record => record.queryMatch === false) : nativeSearchExplicitEmpty(scope)));
+    const existing = [...document.querySelectorAll('.rtst-search-no-matches')];
+    const scroll = none ? scope.querySelector('.wdp-infinite-scroll-module__container') : null;
+    const filters = none ? scope.querySelector('.search-filters-module__searchFilters') : null;
+    // Сообщение всегда вне содержимого бесконечной ленты: оно не становится
+    // элементом сортировки и не ломает расчёт количества карточек.
+    const anchor = scroll?.parentElement ? scroll : filters;
+    if (!none || !anchor?.parentElement) { existing.forEach(node => node.remove()); return; }
+    const before = Boolean(scroll?.parentElement);
+    const kind = whitelistEmpty ? 'whitelist' : records.length ? 'loaded' : 'empty';
+    const old = existing.find(node => node.parentElement === anchor.parentElement &&
+      (before ? node.nextElementSibling === anchor : node.previousElementSibling === anchor) &&
+      node.dataset.rtstSearchQuery === query && node.dataset.rtstSearchNoticeKind === kind);
+    existing.forEach(node => { if (node !== old) node.remove(); });
+    if (old) return;
+    const notice = document.createElement('div');
+    notice.className = 'rtst-search-no-matches';
+    notice.dataset.rtstUi = '1';
+    notice.dataset.rtstSearchQuery = query;
+    notice.dataset.rtstSearchNoticeKind = kind;
+    notice.setAttribute('role','status');
+    notice.innerHTML = `<div><strong>Подходящие видео не найдены</strong>${whitelistEmpty ? '<small>Среди загруженных результатов нет видео из белого списка.</small>' : records.length ? '<small>Среди загруженных результатов.</small>' : ''}</div>${googleFallbackLinkHtml(query)}`;
+    if (before) anchor.before(notice);
+    else anchor.after(notice);
+  }
+
+  function syncNativeVoiceAdBadge(card, status) {
+    const existing = [...card.querySelectorAll('.rtst-voice-ad-badge')];
+    // Маркируем именно превью данного видео, а не строку текста.
+    // Если надёжно распознать постер не удалось, не добавляем метку в другое место.
+    const poster = voiceAdsEnabled() && status === 'marked' ? card.querySelector(MOVIE_RATING_POSTER) : null;
+    card.querySelectorAll('[data-rtst-voice-ad-anchor]').forEach(node => {
+      if (node !== poster) node.removeAttribute('data-rtst-voice-ad-anchor');
+    });
+    if (!poster) { existing.forEach(e => e.remove()); return; }
+    // Не переопределяем штатное позиционирование RUTUBE, если оно уже задано.
+    if (!poster.hasAttribute('data-rtst-voice-ad-anchor') && getComputedStyle(poster).position === 'static') {
+      poster.setAttribute('data-rtst-voice-ad-anchor','1');
+    }
+    const old = existing.find(e => e.parentElement === poster && e.dataset.rtstNativeAd === '1');
+    existing.forEach(e => { if (e !== old) e.remove(); });
+    if (old) return;
+    const badge = document.createElement('span');
+    badge.className = 'rtst-voice-ad-badge';
+    badge.dataset.rtstNativeAd = '1';
+    badge.dataset.rtstVoiceAdLabel = VOICE_AD_BADGE_LABEL;
+    badge.title = VOICE_AD_BADGE_TITLE;
+    badge.setAttribute('aria-label', VOICE_AD_BADGE_TITLE);
+    badge.setAttribute('role','img');
+    poster.appendChild(badge);
+  }
+
+  function searchDurationReference(records) {
+    const byId = new Map(), top = [];
+    // Только первые три подходящие отдельные видеозаписи исходной выдачи,
+    // без дублей мобильной/десктопной версии, трейлеров и неизвестного времени.
+    for (const record of records) {
+      if (!record.id) continue;
+      const previous = byId.get(record.id);
+      if (!previous || (!(previous.duration > 0) && record.duration > 0)) byId.set(record.id,record);
+    }
+    for (const record of byId.values()) {
+      if (record.queryMatch === false || !(record.duration >= SEARCH_TRASH_SHORT_SECONDS) || searchTrashTitleReason(record.title)) continue;
+      top.push(record.duration);
+      if (top.length === 3) break;
+    }
+    // «Короче любого из трёх»: меньше половины самого короткого эталона.
+    // Один многочасовой сборник, следовательно, не задаёт порог сам.
+    return top.length === 3 ? Math.min(...top) / 2 : 0;
+  }
+
+  function clearSearchAdOrder(scope = document) {
+    scope.querySelectorAll('[data-rtst-search-global-order], [data-rtst-search-grid-order]').forEach(node => {
+      node.removeAttribute('data-rtst-search-global-order');
+      node.removeAttribute('data-rtst-search-grid-order');
+    });
+    scope.querySelectorAll('[data-rtst-search-order-slot]').forEach(node => {
+      node.removeAttribute('data-rtst-search-order-slot');
+      node.style.removeProperty('--rtst-search-video-order');
+    });
+  }
+
+  function clearNativeSearchVoiceAds(scope = document) {
+    scope.querySelectorAll('.rtst-voice-ad-badge[data-rtst-native-ad="1"]').forEach(node => node.remove());
+    scope.querySelectorAll('[data-rtst-voice-ad-anchor]').forEach(node => node.removeAttribute('data-rtst-voice-ad-anchor'));
+    clearSearchAdOrder(scope);
+  }
+
+  function syncNativeSearchAdOrder(scope, records) {
+    const activeRoots = new Map(), activeSlots = new Set(), bySlot = new Map();
+    if (voiceAdsEnabled()) {
+      // Каждая wdp-grid item содержит две адаптивные карточки одной записи.
+      // Сортируем визуально через CSS, не передвигаем управляемый React DOM.
+      for (const record of records) {
+        const slot = record.card.closest('.wdp-grid-module__item');
+        if (slot && slot.parentElement?.matches('.wdp-grid-module__grid')) {
+          const previous = bySlot.get(slot);
+          if (!previous) bySlot.set(slot, record);
+          else if (previous.id !== record.id) bySlot.set(slot, {voiceAdStatus:'unknown'});
+          else if ((!(previous.duration > 0) && record.duration > 0) || (!previous.title && record.title)) bySlot.set(slot,record);
+        }
+      }
+      const makeEntries = grid => [...grid.children].map(slot => ({...(bySlot.get(slot) || {}), slot, voiceAdStatus:bySlot.get(slot)?.voiceAdStatus || 'unknown'}));
+      const applyOrder = (container, attr, entries, ordered) => {
+        if (ordered.every((entry,i) => entry === entries[i])) return;
+        activeRoots.set(container,attr);
+        if (!container.hasAttribute(attr)) container.setAttribute(attr,'1');
+        ordered.forEach((entry,index) => {
+          const slot = entry.slot;
+          activeSlots.add(slot);
+          if (slot.getAttribute('data-rtst-search-order-slot') !== String(index)) slot.setAttribute('data-rtst-search-order-slot',String(index));
+          if (slot.style.getPropertyValue('--rtst-search-video-order') !== String(index)) slot.style.setProperty('--rtst-search-video-order',String(index));
+        });
+      };
+      for (const content of scope.querySelectorAll('.wdp-infinite-scroll-module__content')) {
+        const grids = [];
+        let globalSafe = true;
+        for (const child of content.children) {
+          if (child.matches(SEARCH_TRASH_CAROUSEL) && settings.hideShorts) continue;
+          if (!child.matches('.search-result-module__resultVideosWrapper')) { globalSafe = false; continue; }
+          const wrapper = child.firstElementChild, grid = wrapper?.firstElementChild;
+          if (child.children.length !== 1 || !wrapper?.matches('.wdp-grid-module__gridWrapper') ||
+              wrapper.children.length !== 1 || !grid?.matches('.wdp-grid-module__grid') ||
+              !grid.children.length || [...grid.children].some(item => !item.matches('.wdp-grid-module__item'))) {
+            globalSafe = false; continue;
+          }
+          grids.push(grid);
+          if (['--mobile-s-cols','--mobile-sm-cols','--mobile-m-cols','--tablet-cols','--desktop-cols']
+              .some(name => grid.style.getPropertyValue(name).trim() !== '1')) globalSafe = false;
+        }
+        const layout = getComputedStyle(content);
+        if (layout.display !== 'flex' || layout.flexDirection !== 'column') globalSafe = false;
+        // Расплющиваем только проверенную одноколоночную ленту из одних
+        // видео/подавленных Shorts и только если есть настоящая перестановка.
+        // В смешанной или изменившейся разметке — локально внутри грида.
+        if (globalSafe && grids.length > 1 && typeof CSS !== 'undefined' && CSS.supports('display','contents')) {
+          const entries = grids.flatMap(makeEntries);
+          applyOrder(content,'data-rtst-search-global-order',entries,preferUnmarkedSearchVariants(entries));
+        } else {
+          for (const grid of grids) {
+            const entries = makeEntries(grid);
+            applyOrder(grid,'data-rtst-search-grid-order',entries,preferUnmarkedSearchVariants(entries));
+          }
+        }
+      }
+    }
+    // Никаких полных сбросов на каждом скане: обновляем только изменения.
+    document.querySelectorAll('[data-rtst-search-global-order], [data-rtst-search-grid-order]').forEach(node => {
+      for (const attr of ['data-rtst-search-global-order','data-rtst-search-grid-order']) {
+        if (activeRoots.get(node) !== attr && node.hasAttribute(attr)) node.removeAttribute(attr);
+      }
+    });
+    document.querySelectorAll('[data-rtst-search-order-slot]').forEach(node => {
+      if (activeSlots.has(node)) return;
+      node.removeAttribute('data-rtst-search-order-slot');
+      node.style.removeProperty('--rtst-search-video-order');
+    });
+  }
+
+  function scanSearchTrashCards() {
+    if (!isSearchPage()) { clearNativeSearchNotice(); return; }
+    if (!settings.enabled || (!settings.dimSearchTrash && !voiceAdsEnabled() && !(settings.whitelistOnly === true && whitelistOnlyActive()))) {
+      clearNativeSearchNotice();
       clearSearchTrashMarks(document);
+      clearNativeSearchVoiceAds(document);
       return;
     }
 
-    const cards = [...document.querySelectorAll('article, [data-pos-num], [class*="card-wrapper" i], [class*="CardWrapper" i]')];
+    // Сначала точные карточки RUTUBE, затем обычные article, последним
+    // остаётся совместимый fallback. Не обрабатываем вложенные копии.
+    const scope = document.querySelector('.search-module__searchWrapper') || document;
+    const query = settings.dimSearchTrash || (settings.whitelistOnly === true && whitelistOnlyActive()) ? nativeSearchQuery(scope) : '';
+    const queryTokens = query ? nativeSearchContentTokens(query) : [];
+    const candidates = [
+      ...scope.querySelectorAll(SEARCH_TRASH_NATIVE_CARD),
+      ...scope.querySelectorAll('article'),
+      ...scope.querySelectorAll(SEARCH_TRASH_FALLBACK_CARD)
+    ];
+    const seen = new Set(), selected = new Set(), containsSelected = new Set(), records = [];
+    for (const card of candidates) {
+      if (!card || seen.has(card)) continue;
+      seen.add(card);
+      if (containsSelected.has(card) || isRtstUiElement(card) || isRutubeNavigationElement(card) ||
+          isProtectedHeader(card) || card.closest(SEARCH_TRASH_CAROUSEL) ||
+          card.closest('.rtst-hidden,[data-rtst-hidden="1"]')) continue;
+      const tag = String(card.tagName || '').toLowerCase();
+      if (['html','body','main','header','footer','nav','aside','section'].includes(tag)) continue;
 
-    for (const card of cards) {
-      if (!card || isRtstUiElement(card) || card.dataset.rtstHidden === '1') continue;
-      const link = [...card.querySelectorAll('a[href]')].find((a) => isVideoLikeLink(a));
-      if (!link) continue;
-
-      const info = readCardInfo(card, link);
-      const reason = getSearchTrashReason(info);
-      if (reason) markSearchTrashCard(card, reason);
-      else {
-        card.classList.remove('rtst-search-trash');
-        card.removeAttribute('data-rtst-search-trash');
-        card.removeAttribute('data-rtst-search-trash-reason');
+      let parent = card.parentElement, nested = false;
+      while (parent) {
+        if (selected.has(parent)) { nested = true; break; }
+        parent = parent.parentElement;
       }
+      if (nested) continue;
+      const nativeCard = card.matches(SEARCH_TRASH_NATIVE_CARD) || tag === 'article';
+      if (!nativeCard && isDangerousHideTarget(card)) continue;
+      const link = searchTrashCardVideoLink(card);
+      if (!link) continue;
+      selected.add(card);
+      for (let ancestor = card.parentElement; ancestor; ancestor = ancestor.parentElement) containsSelected.add(ancestor);
+
+      const id = extractRutubeVideoIdFromUrl(link.href || link.getAttribute('href') || '');
+      const duration = searchTrashDurationSeconds(card);
+      const title = detectCardTitle(card, link);
+      const description = (query || voiceAdsEnabled()) ? searchNativeDescription(card) : '';
+      const record = {card,id,title,text:compactText(card),duration,durationSeconds:duration,
+        author:query ? detectChannelName(card, title) : '',description,
+        voiceAdStatus:voiceAdsEnabled() ? rememberVoiceAdStatus(id,voiceAdDescriptionStatus(description)) : 'unknown'};
+      record.queryMatch = settings.dimSearchTrash ? nativeSearchQueryMatch(record,query,queryTokens) : true;
+      records.push(record);
     }
+    // Сортировка и эталон длительности используют исходный DOM-порядок,
+    // а не уже изменённый CSS order. Обе адаптивные версии имеют один ID.
+    records.sort((a,b) => {
+      const ap = a.card.getAttribute('data-pos-num'), bp = b.card.getAttribute('data-pos-num');
+      return ap !== null && bp !== null && Number.isFinite(Number(ap)) && Number.isFinite(Number(bp)) ? Number(ap)-Number(bp) : 0;
+    });
+    mergeNativeSearchQueryMatches(records);
+    const relativeThreshold = searchDurationReference(records);
+    for (const record of records) {
+      record.voiceAdStatus = mergeVoiceAdStatus(record.voiceAdStatus,voiceAdObservations.get(String(record.id || '').toLowerCase()));
+      record.reason = getSearchTrashReason(record,relativeThreshold);
+      markSearchTrashCard(record.card,record.reason);
+      syncNativeVoiceAdBadge(record.card,record.voiceAdStatus);
+    }
+    // Удаляем метки с бывших/перерисованных карточек, даже если в них уже
+    // нет корректной видеоссылки.
+    document.querySelectorAll('.rtst-voice-ad-badge[data-rtst-native-ad="1"]').forEach(badge => {
+      const card = badge.closest(SEARCH_TRASH_NATIVE_CARD + ',article,' + SEARCH_TRASH_FALLBACK_CARD);
+      if (!card || !selected.has(card)) badge.remove();
+    });
+    document.querySelectorAll('[data-rtst-voice-ad-anchor]').forEach(poster => {
+      if (!poster.querySelector('.rtst-voice-ad-badge[data-rtst-native-ad="1"]')) poster.removeAttribute('data-rtst-voice-ad-anchor');
+    });
+    syncNativeSearchAdOrder(scope,records);
+    syncNativeSearchNotice(scope,query,records);
+    // При переиспользовании DOM и изменении разметки сбрасываем старые
+    // метки с непризнанных обёрток и карточек, больше не имеющих video_id.
+    document.querySelectorAll('.rtst-search-trash,[data-rtst-search-trash="1"]').forEach(card => {
+      if (!selected.has(card)) clearSearchTrashMark(card);
+    });
   }
 
   function isRutubeNavigationElement(el) {
@@ -9662,6 +10880,9 @@
   // В первую очередь проверяем ссылки на видео, а не все a[href] на странице.
   // Попавшие через SPA новые поддеревья проверяются отдельно от старых карточек.
   const RTST_VIDEO_CARD_LINK_SELECTOR = 'a[href*="/video/"]';
+  function cardScanLinkSelector() {
+    return whitelistOnlyActive() ? RTST_VIDEO_CARD_LINK_SELECTOR + ',a[href*="/shorts/"]' : RTST_VIDEO_CARD_LINK_SELECTOR;
+  }
   const RTST_CARD_MUTATION_ROOT_LIMIT = 100;
   const pendingCardMutationRoots = new Set();
   let pendingCardFullScan = true;
@@ -9694,15 +10915,15 @@
       for (const node of mutation.addedNodes) {
         if (ignoreRutubeObserverNode(node)) continue;
         if (!node.matches || !node.querySelector) continue;
-        if (!node.matches(RTST_VIDEO_CARD_LINK_SELECTOR) && !node.querySelector(RTST_VIDEO_CARD_LINK_SELECTOR)) continue;
+        if (!node.matches(cardScanLinkSelector()) && !node.querySelector(cardScanLinkSelector())) continue;
         pendingCardMutationRoots.add(node);
       }
       // Если React заменил ссылку внутри старой карточки, проверим также её
       // родителя: ID мог смениться при переиспользовании одного DOM-элемента.
       for (const node of mutation.removedNodes) {
         if (!node || node.nodeType !== 1 || !node.matches) continue;
-        if (!node.matches(RTST_VIDEO_CARD_LINK_SELECTOR) &&
-            !(node.querySelector && node.querySelector(RTST_VIDEO_CARD_LINK_SELECTOR))) continue;
+        if (!node.matches(cardScanLinkSelector()) &&
+            !(node.querySelector && node.querySelector(cardScanLinkSelector()))) continue;
         if (mutation.target && mutation.target.nodeType === 1) pendingCardMutationRoots.add(mutation.target);
       }
       if (pendingCardMutationRoots.size > RTST_CARD_MUTATION_ROOT_LIMIT) {
@@ -9717,11 +10938,11 @@
     const seen = new Set();
     for (const root of roots) {
       if (!root || (root !== document && !root.isConnected)) continue;
-      if (root !== document && root.matches && root.matches(RTST_VIDEO_CARD_LINK_SELECTOR) && !seen.has(root)) {
+      if (root !== document && root.matches && root.matches(cardScanLinkSelector()) && !seen.has(root)) {
         seen.add(root); links.push(root);
       }
       if (!root.querySelectorAll) continue;
-      for (const link of root.querySelectorAll(RTST_VIDEO_CARD_LINK_SELECTOR)) {
+      for (const link of root.querySelectorAll(cardScanLinkSelector())) {
         if (!seen.has(link)) { seen.add(link); links.push(link); }
       }
     }
@@ -9750,7 +10971,17 @@
   function processVideoCardCandidate(link, skipShorts, blockedLists, interestStoreRef) {
     if (!link || !link.isConnected || isRutubeNavigationElement(link) || !isVideoLikeLink(link)) return;
     const videoId = extractRutubeVideoIdFromUrl(link.href || '');
-    if (!videoId) return;
+    if (!videoId) {
+      // Shorts обычно обслуживаются отдельным фильтром. В строгом режиме
+      // они тоже должны принадлежать разрешённому каналу.
+      if (blockedLists.whitelistOnly && /\/shorts\//i.test(String(link.href || ''))) {
+        const shortCard = findCard(link);
+        if (!shortCard || isRtstUiElement(shortCard) || shortCard.closest('.rtst-hidden,[data-rtst-hidden="1"]')) return;
+        const reason = getBlockReason(readCardInfo(shortCard, link), { skipShorts, prepared: blockedLists });
+        if (reason) hideElement(shortCard, reason);
+      }
+      return;
+    }
     const card = findCard(link);
     if (!card || card.closest('#rtst-panel') || isRtstUiElement(card) ||
         card.closest('.rtst-hidden,[data-rtst-hidden="1"]')) return;
@@ -9985,9 +11216,7 @@
 
   function homeCandidateAllowed(candidate, options = {}) {
     if (!candidate || !candidate.id || !candidate.url || !candidate.title) return false;
-    if (RutubeCandidateScorer.blockedChannel(candidate)) return false;
-    const blockedWord = containsBlocked(`${candidate.title} ${candidate.author || ''}`, allBlockedWords());
-    if (blockedWord) return false;
+    if (RutubeCandidateScorer.blocked(candidate)) return false;
     if (settings.hideShorts) {
       const shortText = normalize([candidate.url, candidate.item && candidate.item.type, candidate.item && candidate.item.content_type, candidate.item && candidate.item.video_type].filter(Boolean).join(' '));
       if (/\/shorts?\//i.test(String(candidate.url || '')) || /(?:^|\s)shorts?(?:\s|$)/i.test(shortText)) return false;
@@ -10037,7 +11266,7 @@
     }
     if (section.querySelector('.rtst-ph-card')) return;
     section.remove();
-    if (!root.querySelector('.rtst-ph-section')) root.insertAdjacentHTML('afterbegin', PERSONAL_HOME_EMPTY_HTML);
+    if (!root.querySelector('.rtst-ph-section')) root.insertAdjacentHTML('afterbegin', personalHomeEmptyHtml());
   }
 
   function hidePersonalHomeContinueCard(root, videoId) {
@@ -10246,13 +11475,14 @@
     const currentInterest = getVideoInterest(candidate.id);
     const signal = currentInterest ? Number(currentInterest.signal) || 0 : 0;
     const titleAttr = escapeAttribute(candidate.title);
+    const ratingDescriptor = ratingCandidateDescriptor(candidate);
     const primaryAction = section === 'continue'
       ? `<button type="button" class="rtst-ph-card-action" data-rtst-action="personal-home-hide-continue" title="Скрыть из «Продолжить»" aria-label="Скрыть из «Продолжить»">${rtstTablerIconSvg('eye-off')}</button>`
       : `<button type="button" class="rtst-ph-card-action" data-rtst-action="personal-home-search-title" data-rtst-title="${titleAttr}" title="Найти видео по названию" aria-label="Найти видео по названию">${rtstTablerIconSvg('input-search')}</button>`;
     return `
-      <div class="rtst-ph-card" data-rtst-card="1" data-rtst-video-id="${escapeAttribute(candidate.id)}">
+      <div class="rtst-ph-card" data-rtst-card="1" data-rtst-video-id="${escapeAttribute(candidate.id)}" data-rtst-rating-year="${escapeAttribute(ratingDescriptor?.year || '')}" data-rtst-rating-db-valid="${ratingDescriptor ? '1' : '0'}">
         <a class="rtst-ph-card-main" href="${escapeAttribute(candidate.url)}">
-          <div class="rtst-ph-thumb">${thumb}${progress ? `<span class="rtst-ph-progress">${escapeHtml(progress)}</span>` : ''}${duration ? `<span class="rtst-ph-duration">${escapeHtml(duration)}</span>` : ''}</div>
+          <div class="rtst-ph-thumb">${thumb}${movieRatingBadgeHtml(resolveMovieRating(candidate), true)}${progress ? `<span class="rtst-ph-progress">${escapeHtml(progress)}</span>` : ''}${duration ? `<span class="rtst-ph-duration">${escapeHtml(duration)}</span>` : ''}</div>
           <div class="rtst-ph-card-body">
             <div class="rtst-ph-card-title">${escapeHtml(candidate.title)}</div>
             ${meta.length ? `<div class="rtst-ph-card-meta">${meta.map((x) => `<span>${x}</span>`).join('')}</div>` : ''}
@@ -10373,7 +11603,7 @@
       personalHomeSectionHtml('continue', 'Продолжить', 'eye-pause', continueItems),
       personalHomeSectionHtml('recommendations', 'Рекомендации', 'eye-bolt', forYouItems)
     ].join('');
-    return sections || PERSONAL_HOME_EMPTY_HTML;
+    return sections || personalHomeEmptyHtml();
   }
 
   function findPersonalHomeMount() {
@@ -10444,6 +11674,10 @@
     pendingPersonalHomeCacheSave = null;
   }
 
+  function personalHomeWhitelistCacheKey() {
+    return JSON.stringify([whitelistOnlyActive(), settings.userAllowedChannels]);
+  }
+
   function loadPersonalHomeRenderCache() {
     if (personalHomeRuntime.diskLoaded) return Boolean(personalHomeRuntime.html);
     personalHomeRuntime.diskLoaded = true;
@@ -10454,7 +11688,7 @@
       const builtAt = Number(data && data.builtAt) || 0;
       const html = data && typeof data.html === 'string' ? data.html : '';
       const age = builtAt ? Date.now() - builtAt : Infinity;
-      if (!data || Number(data.schema) !== PERSONAL_HOME_RENDER_CACHE_SCHEMA || !html || !html.includes('rtst-ph-') || age > PERSONAL_HOME_RENDER_CACHE_MAX_AGE_MS) {
+      if (!data || Number(data.schema) !== PERSONAL_HOME_RENDER_CACHE_SCHEMA || data.whitelistKey !== personalHomeWhitelistCacheKey() || !html || !html.includes('rtst-ph-') || age > PERSONAL_HOME_RENDER_CACHE_MAX_AGE_MS) {
         localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_KEY);
         localStorage.removeItem(PERSONAL_HOME_RENDER_CACHE_DIRTY_KEY);
         return false;
@@ -10482,6 +11716,7 @@
     try {
       localStorage.setItem(PERSONAL_HOME_RENDER_CACHE_KEY, JSON.stringify({
         schema: PERSONAL_HOME_RENDER_CACHE_SCHEMA,
+        whitelistKey: personalHomeWhitelistCacheKey(),
         builtAt: Number(builtAt) || Date.now(),
         dirty: false,
         html: cleanHtml
@@ -10584,6 +11819,14 @@
       for (const badge of thumb.querySelectorAll('.rtst-ph-progress, .rtst-ph-duration')) badge.remove();
       for (const badge of nextThumb.querySelectorAll('.rtst-ph-progress, .rtst-ph-duration')) thumb.appendChild(badge);
     }
+    const oldRating = thumb.querySelector('.rtst-film-score');
+    const nextRating = nextThumb.querySelector('.rtst-film-score');
+    if (oldRating?.outerHTML !== nextRating?.outerHTML) {
+      oldRating?.remove();
+      if (nextRating) thumb.appendChild(nextRating);
+    }
+    if (card.dataset.rtstRatingYear !== next.dataset.rtstRatingYear) card.dataset.rtstRatingYear = next.dataset.rtstRatingYear || '';
+    if (card.dataset.rtstRatingDbValid !== next.dataset.rtstRatingDbValid) card.dataset.rtstRatingDbValid = next.dataset.rtstRatingDbValid || '';
     const href = next.querySelector('.rtst-ph-card-main').getAttribute('href');
     if (link.getAttribute('href') !== href) link.setAttribute('href', href);
     const nextBody = next.querySelector('.rtst-ph-card-body');
@@ -10639,6 +11882,7 @@
       syncInterestControlsInScope(root);
     }
     applyPersonalHomeContinueHides(root);
+    refreshPersonalHomeMovieRatingBadges(root);
     if (brand) root.insertBefore(brand, root.firstChild);
     if (token) root.dataset.rtstHomeRenderToken = token;
     root.dataset.rtstHomeRendered = '1';
@@ -11344,7 +12588,7 @@
   function detectCardTitle(card, primaryLink) {
     if (!card) return normalize(primaryLink && primaryLink.textContent);
     const titleLink = card.querySelector(
-      'a[id^="cardTitle"][href], a[class*="card-description-module__title"][href], a[class*="titleV2"][href], [data-testid*="card-title" i], [data-testid*="video-title" i]'
+      'a[id^="cardTitle"][href], a[class*="search-video-"][class*="__title"][href], a[class*="card-description-module__title"][href], a[class*="titleV2"][href], [data-testid*="card-title" i], [data-testid*="video-title" i]'
     );
     const fromTitleLink = String(titleLink && (titleLink.getAttribute('title') || titleLink.textContent) || '').trim();
     if (fromTitleLink) return normalize(fromTitleLink);
@@ -11371,7 +12615,8 @@
     for (const a of card.querySelectorAll('a[href*="/channel/"], a[href*="/video/person/"], a[href*="/u/"]')) {
       try {
         const u = new URL(a.getAttribute('href') || a.href || '', location.href);
-        const m = u.pathname.match(/\/(?:channel|video\/person|u)\/([^/?#]+)/i);
+        if (!/^https?:$/.test(u.protocol) || !/(^|\.)rutube\.ru$/i.test(u.hostname)) continue;
+        const m = u.pathname.match(/^\/(?:channel|video\/person|u)\/([^/?#]+)(?:\/|$)/i);
         if (m && m[1]) return m[1];
       } catch (e) {}
     }
@@ -11379,7 +12624,7 @@
   }
 
   function detectChannelName(card, title) {
-    const channelSelectors = ['a[href*="/channel/"]', 'a[href*="/u/"]', 'a[href*="/feeds/"]', 'a[href*="/metainfo/"]'];
+    const channelSelectors = ['a[href*="/channel/"]', 'a[href*="/video/person/"]', 'a[href*="/u/"]', 'a[href*="/feeds/"]', 'a[href*="/metainfo/"]'];
     const candidates = [];
     for (const a of card.querySelectorAll(channelSelectors.join(','))) {
       const text = String(a.textContent || a.getAttribute('aria-label') || '').trim();
@@ -11396,14 +12641,10 @@
   }
 
   function getBlockReason(info, options = {}) {
-    if (settings.hideShorts && info.isShort && !(options && options.skipShorts)) return 'shorts';
     const lists = options.prepared || preparedBlockedLists();
-    if (info.channelId && lists.channelIds.has(String(info.channelId))) return `канал id: ${info.channelId}`;
-    const channelMatch = info.channel && containsPreparedBlocked(info.channel, lists.channelPatterns);
-    if (channelMatch) return `канал: ${channelMatch}`;
-    const wordMatch = containsPreparedBlocked(info.text, lists.wordPatterns);
-    if (wordMatch) return `слово: ${wordMatch}`;
-    return '';
+    if (lists.whitelistOnly && !channelIsAllowed(info.channel, info.channelId, lists)) return 'вне белого списка';
+    if (settings.hideShorts && info.isShort && !(options && options.skipShorts)) return 'shorts';
+    return blacklistReason(info, lists);
   }
 
   function hideElement(el, reason) {
@@ -11414,6 +12655,7 @@
     target.dataset.rtstHidden = '1';
     target.dataset.rtstHideTarget = '1';
     Dom.setReason(target, reason);
+    if (reason === 'вне белого списка') target.dataset.rtstWhitelistHidden = '1';
     if (target !== el) el.dataset.rtstHiddenChild = '1';
     Dom.applyHiddenMode(target);
   }
@@ -11610,7 +12852,7 @@
   }
 
   function addVideoInterestButtons(card, info, primaryLink, interestStore = null) {
-    if (!card || isWatchPage() || isSubscriptionsContext(card) || isRutubeNavigationElement(card)) return;
+    if (!card || isWatchPage() || isSubscriptionsContext(card) || isRutubeNavigationElement(card) || isRutubeTopCard(card)) return;
     const videoLink = (primaryLink && isVideoLikeLink(primaryLink) && extractRutubeVideoIdFromUrl(primaryLink.href || ''))
       ? primaryLink
       : Array.from(card.querySelectorAll('a[href]')).find((a) => isVideoLikeLink(a) && extractRutubeVideoIdFromUrl(a.href || ''));
@@ -11652,18 +12894,21 @@
 
   function addBlockChannelButton(card, channel, channelId = '') {
     if (!channel || isWatchPage() || isSubscriptionsContext(card) || isRutubeNavigationElement(card)) return;
+    const allowed = channelIsAllowed(channel, channelId);
     const existing = card.querySelector('.rtst-block-btn[data-rtst-action="block-card-channel"]');
-    if (existing) {
-      existing.dataset.rtstChannel = channel;
-      existing.dataset.rtstChannelId = channelId || '';
-      const title = `Скрыть канал: ${channel}`;
-      if (existing.title !== title) existing.title = title;
-      if (existing.getAttribute('aria-label') !== title) existing.setAttribute('aria-label', title);
-      return;
+    const btn = existing || document.createElement('button');
+    if (!existing) { btn.type = 'button'; btn.className = 'rtst-block-btn'; btn.dataset.rtstAction = 'block-card-channel'; }
+    btn.dataset.rtstChannel = channel;
+    btn.dataset.rtstChannelId = channelId || '';
+    const title = allowed ? `Белый список: ${channel} (открыть список)` : `Скрыть канал: ${channel}`;
+    if (btn.title !== title) btn.title = title;
+    if (btn.getAttribute('aria-label') !== title) btn.setAttribute('aria-label', title);
+    const allowedState = allowed ? '1' : '0';
+    if (btn.dataset.rtstAllowedChannel !== allowedState) {
+      btn.dataset.rtstAllowedChannel = allowedState;
+      btn.innerHTML = allowed ? rtstTablerIconSvg('shield-check') : pooIconSvg();
     }
-    const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'rtst-block-btn'; btn.dataset.rtstAction = 'block-card-channel';
-    btn.dataset.rtstChannel = channel; btn.dataset.rtstChannelId = channelId || ''; btn.innerHTML = pooIconSvg(); btn.title = `Скрыть канал: ${channel}`; btn.setAttribute('aria-label', `Скрыть канал: ${channel}`);
+    if (existing) return;
     const channelLink = Array.from(card.querySelectorAll('a[href]')).find((a) => normalize(a.textContent) === normalize(channel));
     const host = (channelLink && channelLink.parentElement) || card;
     host.appendChild(btn);
@@ -11715,7 +12960,7 @@
   const RTST_OBSERVER_OWN_SELECTOR = [
     '[data-rtst-ui="1"]', '#rtst-volume-overlay', '.rtst-watch-badge',
     '#rtst-home-link', '.rtst-personal-find-btn', '.rtst-toast',
-    '.rtst-interest-controls', '#rtst-series-nav', '.rtst-series-modal',
+    '.rtst-interest-controls', '.rtst-film-score', '.rtst-voice-ad-badge', '#rtst-series-nav', '.rtst-series-modal',
     '#rtst-personal-home', '#rtst-panel', '.rtst-modal-backdrop'
   ].join(',');
 
@@ -11779,6 +13024,7 @@
     window[KEY] = true;
 
     const notify = () => {
+      preferredQualityController?.contextChanged();
       currentManualPlayback();
       prepareStandaloneInstallation();
       if (!isPersonalHomeActive() && (personalHomeRuntime.root || homeStartupTimer !== null)) {
@@ -11832,6 +13078,158 @@
         scheduleScan('visible', 90);
       }
     }, true);
+  }
+
+  // Публичный API RUTUBE (https://rutube.ru/info/embed/).
+  // Ждём список качеств. На вариантах плеера без этого события — не более
+  // одной запасной команды после готовности video. Никаких циклов смены качества.
+  function choosePreferredVideoQuality(preference, available) {
+    if (preference === 'default') return null;
+    if (preference === 'auto') return 'auto';
+    const target = Number(preference);
+    if (!Number.isFinite(target) || target <= 0) return null;
+    const levels = [...new Set((Array.isArray(available) ? available : [])
+      .map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 4320))].sort((a, b) => a - b);
+    if (!levels.length) return String(target);
+    return String(levels.filter(n => n <= target).pop() || levels[0]);
+  }
+
+  function installPreferredVideoQuality() {
+    if (preferredQualityController) return;
+    const states = new Map();
+    let context = '';
+    let fallbackTimer = null;
+    const inPlayer = () => isWatchPage() || /^\/(?:play\/)?embed\//i.test(location.pathname);
+    function refreshContext() {
+      const current = inPlayer() ? location.pathname + '|' + playbackVideoId() : '';
+      if (current !== context) {
+        context = current;
+        states.clear();
+        if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      return Boolean(current);
+    }
+    function stateFor(target, origin) {
+      let state = states.get(target);
+      if (!state) {
+        state = { target, origin, list: null, videoId: '', sent: null, fromList: false };
+        states.set(target, state);
+      }
+      return state;
+    }
+    function targetIsCurrent(state) {
+      if (state.target === window) return true;
+      return Boolean(findPlayerFrame(state.target, state.origin));
+    }
+    function findPlayerFrame(source, origin) {
+      if (!source || !/^https:\/\/(?:[a-z0-9-]+\.)*rutube\.ru$/i.test(origin)) return null;
+      for (const frame of document.querySelectorAll('iframe[src]')) {
+        try {
+          if (frame.contentWindow !== source) continue;
+          const url = new URL(frame.src, location.href);
+          if (url.origin === origin && /^\/(?:play\/)?embed\//i.test(url.pathname)) return frame;
+        } catch (e) {}
+      }
+      return null;
+    }
+    function cachingEnabled() {
+      try { return localStorage.getItem('download-manager-is-caching-enabled') === '1'; }
+      catch (e) { return false; }
+    }
+    function apply(state, fallback = false) {
+      const preference = settings.preferredVideoQuality;
+      if (!settings.enabled || preference === 'default' || !inPlayer() || !targetIsCurrent(state)) return;
+      if (preference === 'auto' && cachingEnabled()) return;
+      const hasList = Array.isArray(state.list);
+      if (!hasList && !fallback) return;
+      if (state.sent === preference && (state.fromList || !hasList)) return;
+      const quality = choosePreferredVideoQuality(preference, state.list);
+      if (!quality) return;
+      // Поздний список может уточнить запасную команду только при запуске.
+      // Через несколько секунд уже не вмешиваемся в ручной выбор качества.
+      if (state.sent === preference && hasList && !state.fromList &&
+          (state.lastQuality === quality || Date.now() - state.sentAt > 8000)) {
+        state.fromList = true;
+        return;
+      }
+      try {
+        state.target.postMessage(JSON.stringify({ type: 'player:changeQuality', data: { quality } }), state.origin);
+        state.sent = preference;
+        state.sentAt = Date.now();
+        state.lastQuality = quality;
+        state.fromList = hasList;
+      } catch (e) {}
+    }
+    function onMessage(event) {
+      if (!inPlayer()) return;
+      let message = event.data;
+      if (typeof message === 'string') {
+        if (message.length > 20000 || !/player:(?:qualityList|init|ready)/.test(message)) return;
+        try { message = JSON.parse(message); } catch (e) { return; }
+      }
+      if (!message || !['player:qualityList', 'player:init', 'player:ready'].includes(message.type)) return;
+      const fromSelf = event.source === window && event.origin === location.origin;
+      if (!fromSelf && !findPlayerFrame(event.source, event.origin)) return;
+      if (!refreshContext()) return;
+      const state = stateFor(event.source, event.origin);
+      const data = message.data || {};
+      if (message.type !== 'player:qualityList') {
+        const id = String(data.videoId || '');
+        if (id && state.videoId && state.videoId !== id) {
+          state.list = null;
+          state.sent = null;
+          state.fromList = false;
+        }
+        if (id) state.videoId = id;
+        return;
+      }
+      if (!Array.isArray(data.list)) return;
+      state.list = data.list.filter(value => typeof value === 'number' || typeof value === 'string').slice(0, 32);
+      if (fromSelf && fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      apply(state);
+    }
+    function isQualityVideo(video) {
+      return Boolean(video && video.tagName === 'VIDEO' && video.videoHeight && video.isConnected &&
+        !video.closest('[data-testid="advert-video"], [data-testid="advert"], [class*="advert-video" i], [class*="ad-video" i]'));
+    }
+    function onVideoReady(event) {
+      const video = event.target;
+      if (!settings.enabled || settings.preferredVideoQuality === 'default' || !inPlayer() || !isQualityVideo(video)) return;
+      if (!refreshContext() || fallbackTimer !== null) return;
+      // Родитель получает qualityList из штатного embed и сам пошлёт команду.
+      try { if (window.parent !== window && window.parent.__rtstPreferredQualityActive) return; } catch (e) {}
+      const self = stateFor(window, location.origin);
+      if (self.sent === settings.preferredVideoQuality || self.list) return;
+      fallbackTimer = setTimeout(() => {
+        fallbackTimer = null;
+        if (!refreshContext() || states.get(window) !== self || !isQualityVideo(video)) return;
+        apply(self, true);
+      }, 900);
+    }
+    window.addEventListener('message', onMessage);
+    document.addEventListener('loadedmetadata', onVideoReady, true);
+    document.addEventListener('playing', onVideoReady, true);
+    window.__rtstPreferredQualityActive = true;
+    preferredQualityController = {
+      contextChanged: refreshContext,
+      applyNow() {
+        if (!refreshContext()) return;
+        if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+        const video = Array.from(document.querySelectorAll('video')).find(isQualityVideo);
+        for (const state of states.values()) {
+          if (!targetIsCurrent(state)) { states.delete(state.target); continue; }
+          state.sent = null;
+          state.fromList = false;
+          apply(state, state.target === window && Boolean(video));
+        }
+        if (video && !states.has(window)) onVideoReady({ target: video });
+      }
+    };
   }
 
   function playbackVideoId() {
@@ -12078,6 +13476,7 @@
   }
 
   installRutubeThemeSync();
+  installPreferredVideoQuality();
   prepareHomeStyles();
   installPlayOptionsAdvertStripper();
   installRutubeContextMenuUnlocker();
