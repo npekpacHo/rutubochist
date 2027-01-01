@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Рутубочист
 // @namespace    https://github.com/npekpacHo/rutubochist
-// @version      1.6.26
+// @version      1.6.29
 // @description  Рутубочист: очищает интерфейс RUTUBE. Добавляет ЧС и возможности блокировки нежелательных каналов. Есть рекомендации того, что посмотреть.
 // @author       elekt_riki / npekpacHo
 // @license      MIT
@@ -41,7 +41,7 @@
   const VIEW_MAX_PARTIAL = 700;
   const VIEW_MAX_TOTAL = 2600;
   const localObjectCache = new Map();
-  const UI_VERSION = '1.6.26';
+  const UI_VERSION = '1.6.29';
 
   const DEFAULT_BLOCKED_CHANNELS = [
     // Телевизор и пропаганда
@@ -1200,6 +1200,280 @@
     return `<span class="rtst-voice-ad-badge" data-rtst-voice-ad-label="${VOICE_AD_BADGE_LABEL}" title="${escapeAttribute(VOICE_AD_BADGE_TITLE)}" aria-label="${escapeAttribute(VOICE_AD_BADGE_TITLE)}" role="img"></span>`;
   }
 
+  // Только штатная карточка «Следующее видео» на экране завершения.
+  // Не меняем рекомендацию, ссылку/обработчик клика, таймер или автовоспроизведение.
+  const NEXT_VIDEO_SLOT = '[class*="end-screen-module__endScreenContent"] [class*="end-screen-recommendations-module__recommendationsGrid"] > [class*="end-screen-recommendations-module__next"]';
+  const NEXT_VIDEO_DETAILS = '.rtst-next-video-details';
+  const nextVideoMetaRequests = new Map();
+  let nextVideoMovieIndex = { batches: null, keys: new Map() };
+  let endScreenObserverMode = false;
+
+  function nextVideoEnrichmentEnabled() {
+    return Boolean(settings.enabled && settings.cleanWatchPage && (isWatchPage() || isEmbeddedRutubePlayer()));
+  }
+
+  function nextVideoTitleIsExcluded(title) {
+    return Boolean(searchTrashTitleReason(title) ||
+      /(?:^|[^\p{L}\p{N}])(?:выпуск(?:и|а|ов)?|подкаст(?:ы|а)?|влог(?:и|а)?|стрим(?:ы|а)?|летсплей|shorts|podcast|vlog|livestream)(?=$|[^\p{L}\p{N}])/iu.test(title));
+  }
+
+  function nextVideoCandidate(slot) {
+    const card = slot.querySelector('[data-testid="recommendation-item"][data-id]');
+    const bottom = card?.querySelector('[class*="recommendation-item-module__titleContainer"][class*="recommendation-item-module__bottom"]');
+    const heading = bottom?.querySelector('h3');
+    const id = exactRatingVideoId(card?.getAttribute('data-id'));
+    const title = String(card?.getAttribute('aria-label') || heading?.textContent || '').trim();
+    // При переиспользовании React-узла не доверяем промежуточному состоянию.
+    if (!id || !title || !heading || ratingTitleKey(heading.textContent) !== ratingTitleKey(title)) return null;
+    const rect = card.getBoundingClientRect();
+    if (!rect.width || !rect.height || !card.getClientRects().length ||
+        card.closest('[hidden]') || getComputedStyle(card).visibility === 'hidden') return null;
+    const badges = card.querySelector('[class*="recommendation-item-module__titleBadgeContainer"]');
+    const time = String(badges?.textContent || '').match(/(?:^|[^\d])(?:\d{1,3}:)?[0-5]?\d:[0-5]\d(?!\d)/);
+    const duration = time ? movieCandidateDurationSeconds({ duration: time[0].replace(/^\D+/, '') }) : 0;
+    if (!(duration >= 420) || nextVideoTitleIsExcluded(title)) return null;
+    return { id, title, duration, card, bottom, wide: rect.width >= 440 && rect.height >= 245 };
+  }
+
+  function nextVideoMovieKeys() {
+    if (nextVideoMovieIndex.batches === movieCache.batches) return nextVideoMovieIndex.keys;
+    const keys = new Map();
+    for (const batch of movieCache.batches.values()) {
+      if (!Array.isArray(batch?.items)) continue;
+      for (const movie of batch.items) {
+        const year = ratingReleaseYear(movie?.year);
+        if (!year) continue;
+        const aliases = [...new Set([...ratingTitleAliases(movie.title), ...ratingTitleAliases(movie.originalTitle)])];
+        const series = isMovieSeriesEntry(movie, batch);
+        const identity = JSON.stringify([ratingTitleKey(movie.title), ratingTitleKey(movie.originalTitle), year, series]);
+        const entry = { movie, year, aliases, series, identity };
+        for (const alias of aliases) {
+          const key = alias + '|' + year;
+          if (!keys.has(key)) keys.set(key, entry);
+          else if (keys.get(key)?.identity !== identity) keys.set(key, null);
+        }
+      }
+    }
+    nextVideoMovieIndex = { batches: movieCache.batches, keys };
+    return keys;
+  }
+
+  function nextVideoDescriptor(candidate) {
+    const d = ratingCandidateDescriptor(candidate);
+    if (!d) return null;
+    // В некоторых названиях сезон и серия находятся перед альтернативным
+    // названием. Удаляем только явные маркеры, не произвольные слова/цифры.
+    if (d.series) d.aliases = [...new Set(d.aliases.map(alias => alias
+      .replace(/(?:^|\s)(?:сезон|season|серия|episode)\s+\d{1,3}(?=\s|$)/giu, ' ')
+      .replace(/(?:^|\s)\d{1,3}\s+(?:й\s+|я\s+)?(?:сезон|серия)(?=\s|$)/giu, ' ')
+      .replace(/(?:^|\s)s\d{1,2}\s*e\d{1,3}(?=\s|$)/giu, ' ')
+      .replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    return d;
+  }
+
+  function nextVideoMovieMatch(candidate, descriptor = nextVideoDescriptor(candidate)) {
+    if (!descriptor || !descriptor.aliases.length || nextVideoTitleIsExcluded(candidate.title)) return null;
+    const keys = nextVideoMovieKeys();
+    let match = null;
+    for (const alias of descriptor.aliases) {
+      const key = alias + '|' + descriptor.year;
+      if (!keys.has(key)) continue;
+      const entry = keys.get(key);
+      if (!entry || (match && entry.identity !== match.identity)) return null;
+      match = entry;
+    }
+    // Не выдаём совпадение только по русскому названию, если второе
+    // (оригинальное) название явно относится к другому произведению.
+    if (!match || descriptor.aliases.some(alias => !match.aliases.includes(alias))) return null;
+    if ((descriptor.series && !match.series) || (descriptor.film && !descriptor.series && match.series)) return null;
+    if (candidate.duration < (match.series ? 420 : 2400)) return null;
+    return match;
+  }
+
+  function nextVideoApiMeta(candidate, raw) {
+    const meta = videoObjectFromApiItem(raw);
+    if (!meta || exactRatingVideoId(meta.id || meta.video_id) !== candidate.id) return null;
+    if (meta.title && ratingTitleKey(meta.title) !== ratingTitleKey(candidate.title)) return null;
+    return meta;
+  }
+
+  function nextVideoApiCinemaType(meta) {
+    const values = [meta?.category?.name, meta?.category?.title, typeof meta?.category === 'string' ? meta.category : '',
+      meta?.media_type, meta?.mediaType, meta?.content_type, meta?.contentType, meta?.type]
+      .filter(value => typeof value === 'string').map(ratingTitleKey);
+    if (values.some(value => /^(?:сериал(?:ы)?|мини сериал|tv series|series|episode)$/.test(value))) return 'series';
+    if (values.some(value => /^(?:фильм(?:ы)?|кинофильм(?:ы)?|film(?:s)?|movie(?:s)?)$/.test(value))) return 'movie';
+    if (values.some(value => /^(?:кино|кино и сериалы|movies and series)$/.test(value))) return 'cinema';
+    return '';
+  }
+
+  function nextVideoExplicitEpisode(title, meta) {
+    const parsed = parseSeriesTitle(title, meta, { allowEpisodeOnly: true });
+    const season = parsed?.explicitSeason ? parsed.season : movieSeasonNumberFromText(title);
+    const episode = parsed?.explicitEpisode ? parsed.episode : null;
+    // parseSeriesTitle умеет подставлять «1 сезон» как рабочую гипотезу
+    // поиска; здесь показываем только явно известные номера.
+    return { season: season || null, episode: episode || null };
+  }
+
+  function nextVideoPlainText(value) {
+    if (typeof value !== 'string') return '';
+    return value.slice(0, 18000).replace(/<(?:br\s*\/?|\/?p|\/?div|\/?li)(?:\s[^>]*)?>/giu, '\n')
+      .replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|#160);/gi, ' ').replace(/&quot;/gi, '"')
+      .replace(/&(?:apos|#39);/gi, "'").replace(/&amp;/gi, '&')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\r/g, '\n').trim();
+  }
+
+  function nextVideoSynopsis(movie, meta) {
+    const sources = [movie?.synopsis, movie?.plot, movie?.overview, movie?.description,
+      meta?.synopsis, meta?.plot, meta?.overview, meta?.short_description, meta?.shortDescription, meta?.description, meta?.description_html];
+    const promo = /https?:|www\.|t\.me\/|(?:^|\s)#[\p{L}\p{N}]|подпис(?:ывай|ыва|аться|ывайтесь|ка|чик)|телеграм|telegram|реклам|\berid\b|промокод|донат|смотреть\s+(?:онлайн|бесплатно)|(?:здесь|у\s+нас|вы)\s+(?:можете\s+)?посмотр|хорош(?:ем|его)\s+качеств|озвучк|синхронном\s+переводе|(?:год\s+производства|страна|жанр|режисс[её]р|в\s+главных\s+ролях|акт[её]ры)\s*:/iu;
+    for (let i = 0; i < sources.length; i++) {
+      const text = nextVideoPlainText(sources[i]);
+      if (!text) continue;
+      const pieces = text.split(/\n+|(?<=[.!?…])\s+/u).map(part => part.replace(/^\s*(?:сюжет|описание(?:\s+сюжета)?|о\s+фильме|о\s+сериале)\s*:\s*/iu, '').replace(/\s+/g, ' ').trim());
+      const usable = pieces.filter(part => part.length >= 35 && !promo.test(part) &&
+        /[\p{L}]{3}/u.test(part));
+      if (!usable.length) continue;
+      let joined = usable.slice(0, 2).join(' ');
+      if (joined.length > 255) {
+        const cut = joined.slice(0, 252);
+        joined = cut.slice(0, Math.max(cut.lastIndexOf(' '), 200)).replace(/[.,;:]+$/, '') + '…';
+      }
+      return joined;
+    }
+    return '';
+  }
+
+  function nextVideoGenres(movie, meta) {
+    let value = Array.isArray(movie?.genres) && movie.genres.length ? movie.genres : meta?.genres;
+    if (!Array.isArray(value) || !value.length) {
+      // Некоторые загрузчики указывают жанры только в явном поле «Жанр:»
+      // внутри описания. Не извлекаем жанры из произвольных слов сюжета.
+      const text = nextVideoPlainText(meta?.description || meta?.description_html);
+      const field = text.match(/(?:^|[^\p{L}])жанр(?:ы)?\s*:\s*([^\n]{1,140}?)(?=\s*(?:год\s+(?:производства|выпуска)|страна|режисс[её]р|в\s+главных\s+ролях|акт[её]ры|продолжительность)\s*:|[.\n#]|$)/iu);
+      value = field ? field[1].split(/[,;|/]+/).map(x => x.trim()).filter(x =>
+        /^(?:боевик|триллер|драма|комедия|криминал|детектив|фантастика|научная фантастика|фэнтези|ужасы|мелодрама|приключения|семейный|мультфильм|анимация|вестерн|военный|биография|история|спорт|документальный|музыка|мюзикл)$/iu.test(x)) : [];
+    }
+    return unique(value.map(genre => typeof genre === 'string' ? genre : genre?.name || genre?.title)
+      .filter(genre => typeof genre === 'string' && genre.length <= 35 && /^[\p{L}\p{N} ,–—-]+$/u.test(genre))).slice(0, 3);
+  }
+
+  function nextVideoRatings(candidate, match, meta, native) {
+    const kp = native || (() => {
+      const value = validFilmRating(match?.movie?.ratings?.kinopoisk?.value);
+      if (value) return { provider: 'КП', value, source: 'db' };
+      const api = validFilmRating(meta?.kinopoisk_rating ?? meta?.ratings?.kinopoisk?.value);
+      return api ? { provider: 'КП', value: api, source: 'native' } : null;
+    })();
+    const imdbDb = validFilmRating(match?.movie?.ratings?.imdb?.value);
+    const imdbApi = validFilmRating(meta?.imdb_rating ?? meta?.ratings?.imdb?.value);
+    const imdb = imdbDb || imdbApi;
+    return [kp, imdb ? { provider: 'IMDb', value: imdb, source: imdbDb ? 'db' : 'native' } : null].filter(Boolean);
+  }
+
+  function nextVideoPresentation(candidate, rawMeta) {
+    const meta = nextVideoApiMeta(candidate, rawMeta);
+    const enriched = { ...candidate, item: meta || {} };
+    const descriptor = nextVideoDescriptor(enriched);
+    const match = nextVideoMovieMatch(enriched, descriptor);
+    const native = nativeMovieRatingForId(candidate.id);
+    const category = nextVideoApiCinemaType(meta);
+    const explicit = nextVideoExplicitEpisode(candidate.title, meta);
+    const filmHint = /(?:^|[\s,(\[])(?:фильм|movie|film)(?=$|[\s,)\]])/iu.test(candidate.title);
+    const seriesHint = Boolean(descriptor?.series || explicit.episode ||
+      /(?:^|[\s,(\[])(?:сериал|tv series)(?=$|[\s,)\]])/iu.test(candidate.title));
+    const series = match ? match.series : category === 'series' || seriesHint;
+    const plausible = candidate.duration >= (series ? 420 : 2400);
+    // Вне базы только сильное подтверждение от RUTUBE (точный ID рейтинга
+    // или профильная категория + явные признаки полнометражного произведения).
+    const apiConfirms = category === 'series' ? seriesHint :
+      category === 'movie' ? !seriesHint && Boolean(descriptor || filmHint) :
+      category === 'cinema' && (filmHint || seriesHint) && Boolean(descriptor || explicit.episode);
+    if (!plausible || nextVideoTitleIsExcluded(candidate.title) || !(match || native || apiConfirms)) return null;
+    const year = match?.year || descriptor?.year || '';
+    const genres = nextVideoGenres(match?.movie, meta);
+    const ratings = nextVideoRatings(candidate, match, meta, native);
+    const synopsis = nextVideoSynopsis(match?.movie, meta);
+    const ad = candidateVoiceAdStatus({ id: candidate.id, item: meta || {} }) === 'marked';
+    return { year, genres, ratings, synopsis, ad, series, season: series ? explicit.season : null, episode: series ? explicit.episode : null };
+  }
+
+  function nextVideoMetadataEligible(candidate) {
+    const descriptor = nextVideoDescriptor(candidate);
+    const episode = nextVideoExplicitEpisode(candidate.title, null).episode;
+    const explicit = /(?:^|[\s,(\[])(?:фильм|сериал|tv series|movie|film)(?=$|[\s,)\]])/iu.test(candidate.title);
+    return Boolean(nativeMovieRatingForId(candidate.id) || nextVideoMovieMatch(candidate, descriptor) ||
+      (descriptor?.series || episode ? candidate.duration >= 420 : candidate.duration >= 2400) && (descriptor || episode || explicit));
+  }
+
+  function nextVideoCachedMeta(candidate) {
+    const id = candidate.id;
+    const existing = nextVideoMetaRequests.get(id);
+    if (existing && (existing.pending || Date.now() - existing.at < 15 * 60 * 1000)) return existing.value;
+    if (!nextVideoMetadataEligible(candidate) || document.hidden) return null;
+    const state = { pending: true, at: Date.now(), value: null };
+    nextVideoMetaRequests.delete(id);
+    nextVideoMetaRequests.set(id, state);
+    for (const [key, record] of nextVideoMetaRequests) {
+      if (nextVideoMetaRequests.size <= 32) break;
+      if (!record.pending) nextVideoMetaRequests.delete(key);
+    }
+    // Один запрос на ID через существующий кеш API. Ошибка также кешируется.
+    Promise.resolve().then(() => getRutubeVideoMeta(id)).then(value => {
+      state.value = value;
+    }).catch(() => {}).finally(() => {
+      state.pending = false;
+      state.at = Date.now();
+      if (nextVideoEnrichmentEnabled()) syncNextVideoEnrichment();
+    });
+    return null;
+  }
+
+  function nextVideoDetailsHtml(info) {
+    if (!info) return '';
+    const ratings = info.ratings.map(rating => movieRatingBadgeHtml(rating)).join('');
+    const ad = info.ad ? '<span class="rtst-next-ad" title="' + escapeAttribute(VOICE_AD_BADGE_TITLE) + '">' + escapeHtml(VOICE_AD_BADGE_LABEL) + '</span>' : '';
+    const episode = [info.season ? info.season + ' сезон' : '', info.episode ? info.episode + ' серия' : ''].filter(Boolean).join(' · ');
+    const labels = [episode, info.year].filter(Boolean).map(value => '<span class="rtst-next-fact">' + escapeHtml(value) + '</span>').join('');
+    const genres = info.genres.length ? '<span class="rtst-next-genres">' + escapeHtml(info.genres.join(' · ')) + '</span>' : '';
+    const row = ratings || ad || labels || genres ? '<div class="rtst-next-video-facts">' + ratings + ad + labels + genres + '</div>' : '';
+    const synopsis = info.synopsis ? '<div class="rtst-next-video-synopsis">' + escapeHtml(info.synopsis) + '</div>' : '';
+    return row + synopsis;
+  }
+
+  function syncNextVideoEnrichment() {
+    // Сохраняем только свои элементы, добавленные к актуальным видимым карточкам.
+    const orphaned = new Set(document.querySelectorAll(NEXT_VIDEO_DETAILS));
+    if (nextVideoEnrichmentEnabled()) {
+      for (const slot of document.querySelectorAll(NEXT_VIDEO_SLOT)) {
+        const candidate = nextVideoCandidate(slot);
+        if (!candidate) continue;
+        const meta = nextVideoCachedMeta(candidate);
+        const info = nextVideoPresentation(candidate, meta);
+        const markup = nextVideoDetailsHtml(info);
+        if (!markup) continue;
+        let node = [...candidate.bottom.children].find(el => el.classList.contains('rtst-next-video-details'));
+        if (!node) {
+          node = document.createElement('div');
+          node.className = 'rtst-next-video-details';
+          node.dataset.rtstUi = '1';
+          candidate.bottom.appendChild(node);
+        }
+        orphaned.delete(node);
+        // Пользовательские данные проходят escapeHtml/escapeAttribute, не вставляем HTML описания.
+        if (node.dataset.rtstNextMarkup !== markup || node.dataset.rtstNextId !== candidate.id) {
+          node.innerHTML = markup;
+          node.dataset.rtstNextMarkup = markup;
+          node.dataset.rtstNextId = candidate.id;
+        }
+        const wide = candidate.wide ? '1' : '0';
+        if (node.dataset.rtstNextWide !== wide) node.dataset.rtstNextWide = wide;
+      }
+    }
+    orphaned.forEach(node => node.remove());
+  }
+
   function voiceAdComparableVariants(left, right) {
     if (!left?.title || !right?.title) return false;
     // Не ставим безрекламный трейлер или другой сезон выше фильма/серии.
@@ -1262,7 +1536,7 @@
   }
 
   function isRtstUiElement(el) {
-    return Boolean(el && el.closest && el.closest('#rtst-panel, .rtst-modal-backdrop, .rtst-toast, #rtst-series-nav, .rtst-series-modal, #rtst-personal-home, .rtst-interest-controls, .rtst-film-score, .rtst-voice-ad-badge, .rtst-search-no-matches, .rtst-header-tools, [data-rtst-primary-movie="1"], [data-rtst-primary-home="1"]'));
+    return Boolean(el && el.closest && el.closest('#rtst-panel, .rtst-modal-backdrop, .rtst-toast, #rtst-series-nav, .rtst-series-modal, #rtst-personal-home, .rtst-interest-controls, .rtst-film-score, .rtst-voice-ad-badge, .rtst-next-video-details, .rtst-search-no-matches, .rtst-header-tools, [data-rtst-primary-movie="1"], [data-rtst-primary-home="1"]'));
   }
 
   const Dom = {
@@ -3761,6 +4035,81 @@
       html[data-rtst-enabled="1"][data-rtst-clean-watch="1"] :is([class*="pause-recommendations-module__pauseRecs"], [class*="pause-screen-module__pauseRecsBlock"]) {
         display: none !important;
       }
+      /* Экран завершения: скрываем только обычные ячейки рекомендаций.
+         Следующая карточка имеет отдельный класс __next, а переключатель
+         автовоспроизведения расположен вне сетки. Суффиксы хешей CSS не важны. */
+      html[data-rtst-enabled="1"][data-rtst-clean-watch="1"]
+      [class*="end-screen-module__endScreenContent"]
+      [class*="end-screen-recommendations-module__recommendationsGrid"]
+      > [class*="end-screen-recommendations-module__recommendationsItem"]:not([class*="end-screen-recommendations-module__next"]) {
+        display: none !important;
+      }
+      /* Если следующего видео нет, не оставляем пустую сетку.
+         Отдельное правило: основная очистка работает и без поддержки :has. */
+      html[data-rtst-enabled="1"][data-rtst-clean-watch="1"]
+      [class*="end-screen-module__endScreenContent"]
+      [class*="end-screen-recommendations-module__recommendationsGrid"]:has(> [class*="end-screen-recommendations-module__recommendationsItem"]):not(:has(> [class*="end-screen-recommendations-module__next"])) {
+        display: none !important;
+      }
+      /* Дополнение только штатной следующей карточки: ни размеров сетки,
+         ни заголовка, ни клика по видео не меняем. */
+      .rtst-next-video-details { display: none !important; }
+      html[data-rtst-enabled="1"][data-rtst-clean-watch="1"] [class*="recommendation-item-module__bottom"]:has(> .rtst-next-video-details) {
+        display: flex !important; flex-direction: column !important; align-items: stretch !important;
+      }
+      html[data-rtst-enabled="1"][data-rtst-clean-watch="1"] .rtst-next-video-details {
+        display: block !important; width: 100% !important; min-width: 0 !important; box-sizing: border-box !important;
+        margin-top: 5px !important; padding: 5px 7px !important; border-radius: 6px !important;
+        background: rgba(0,0,0,.72) !important; color: #fff !important; text-align: left !important;
+        font: 500 12px/1.3 Arial, sans-serif !important; pointer-events: none !important;
+      }
+      .rtst-next-video-facts {
+        display: flex !important; gap: 4px !important; align-items: center !important;
+        min-width: 0 !important; overflow: hidden !important; white-space: nowrap !important;
+      }
+      .rtst-next-video-facts .rtst-film-score { flex: 0 0 auto !important; }
+      .rtst-next-video-facts .rtst-next-fact, .rtst-next-video-facts .rtst-next-ad {
+        display: inline-flex !important; flex: 0 0 auto !important; padding: 3px 5px !important;
+        border-radius: 5px !important; background: rgba(255,255,255,.16) !important;
+        color: #fff !important; font: 600 11px/1.1 Arial,sans-serif !important;
+      }
+      .rtst-next-video-facts .rtst-next-ad { background: #75491e !important; }
+      html:not([data-rtst-voice-ads="1"]) .rtst-next-video-facts .rtst-next-ad { display: none !important; }
+      .rtst-next-video-facts .rtst-next-genres {
+        flex: 1 1 auto !important; min-width: 0 !important; color: #e6e6e6 !important;
+        overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important;
+      }
+      .rtst-next-video-synopsis { display: none !important; }
+      /* Не оставляем фон пустой плашки, когда пользователь отключил оценки
+         и/или рекламную отметку, либо на компактной карточке есть лишь сюжет. */
+      html[data-rtst-enabled="1"][data-rtst-clean-watch="1"] .rtst-next-video-details[data-rtst-next-wide="0"]:not(:has(.rtst-next-video-facts)),
+      html:not([data-rtst-show-movie-ratings="1"]):not([data-rtst-voice-ads="1"])
+        .rtst-next-video-details[data-rtst-next-wide="0"]:not(:has(.rtst-next-fact,.rtst-next-genres)),
+      html:not([data-rtst-show-movie-ratings="1"]) .rtst-next-video-details[data-rtst-next-wide="0"]:not(:has(.rtst-next-fact,.rtst-next-genres,.rtst-next-ad)),
+      html:not([data-rtst-voice-ads="1"]) .rtst-next-video-details[data-rtst-next-wide="0"]:not(:has(.rtst-next-fact,.rtst-next-genres,.rtst-film-score)) { display: none !important; }
+      .rtst-next-video-details[data-rtst-next-wide="1"] .rtst-next-video-facts { flex-wrap: wrap !important; }
+      .rtst-next-video-details[data-rtst-next-wide="1"] .rtst-next-video-synopsis {
+        display: -webkit-box !important; -webkit-box-orient: vertical !important; -webkit-line-clamp: 3 !important;
+        overflow: hidden !important; color: #fff !important; font: 400 14px/1.3 Arial,sans-serif !important;
+        margin-top: 5px !important; overflow-wrap: anywhere !important;
+      }
+      .rtst-next-video-details[data-rtst-next-wide="0"] .rtst-next-video-facts {
+        flex-wrap: wrap !important; max-height: 36px !important; gap: 3px !important; align-content: flex-start !important;
+      }
+      .rtst-next-video-details[data-rtst-next-wide="0"] .rtst-next-video-facts .rtst-film-score {
+        font-size: 10px !important; padding: 2px 4px !important;
+      }
+      .rtst-next-video-details[data-rtst-next-wide="0"] .rtst-next-video-facts :is(.rtst-next-fact,.rtst-next-ad) {
+        font-size: 10px !important; padding: 2px 4px !important;
+      }
+      /* На маленьком экране полное описание не помещается и перекрывает
+         штатные элементы. Оставляем компактные факты в одну-две строки. */
+      @media (max-width: 767px), (max-height: 430px) {
+        .rtst-next-video-details .rtst-next-video-synopsis { display: none !important; }
+        .rtst-next-video-details .rtst-next-video-facts { max-height: 36px !important; overflow: hidden !important; }
+        html[data-rtst-enabled="1"][data-rtst-clean-watch="1"] .rtst-next-video-details:not(:has(.rtst-next-video-facts)) { display: none !important; }
+      }
+
       /* UXS — отдельный виджет опросов. Не скрываем произвольные диалоги сайта. */
       html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"] :is(div[class^="uxs-"], div[class*=" uxs-"]),
       html[data-rtst-enabled="1"][data-rtst-clean-chrome="1"] [role="dialog"]:has(:is(div[class^="uxs-"], div[class*=" uxs-"])),
@@ -4204,20 +4553,27 @@
         #rtst-personal-home .rtst-ph-card-meta { font-size: 9px !important; }
       }
 
-      .rtst-home-link {
+      /* Логотип RUTUBE на странице просмотра: исходный фон кнопки
+         подписки может быть белым в тёмной теме, поэтому используем
+         свою нейтральную поверхность и цвет фактически активной темы. */
+      #rtst-home-link.rtst-home-link {
         display: inline-flex !important; align-items: center !important; justify-content: center !important;
-        width: 36px !important; min-width: 36px !important; height: 36px !important; min-height: 36px !important;
-        padding: 0 !important; margin: 0 8px 0 0 !important; text-decoration: none !important;
+        width: clamp(76px, 22vw, 110px) !important; min-width: clamp(76px, 22vw, 110px) !important;
+        max-width: 110px !important; height: 36px !important; min-height: 36px !important;
+        padding: 0 7px !important; margin: 0 8px 0 0 !important; text-decoration: none !important;
         white-space: nowrap !important; box-sizing: border-box !important; flex: 0 0 auto !important;
+        border: 0 !important; border-radius: 6px !important;
+        background: var(--rtst-ui-surface-2, transparent) !important; color: #000 !important;
       }
-      .rtst-home-link:not([class*="__wdp_"]) {
-        border: 1px solid rgba(255,255,255,.16) !important; border-radius: 6px !important;
-        background: var(--pen-button-primary, #00A1E7) !important; color: var(--pen-button-primary-text, #fff) !important;
+      html[data-rtst-theme="dark"] #rtst-home-link.rtst-home-link { color: #fff !important; }
+      #rtst-home-link.rtst-home-link:hover { background: var(--rtst-ui-hover, transparent) !important; }
+      #rtst-home-link.rtst-home-link:focus-visible { outline: 2px solid currentColor !important; outline-offset: 2px !important; }
+      #rtst-home-link .rtst-rutube-logo {
+        display: block !important; width: 100% !important; max-width: 100px !important;
+        height: auto !important; flex: 0 0 auto !important; pointer-events: none !important;
+        color: inherit !important;
       }
-      .rtst-home-link:not([class*="__wdp_"]):hover {
-        background: var(--pen-button-primary-hover, #1EABE9) !important; color: var(--pen-button-primary-hover-text, #fff) !important;
-      }
-      .rtst-home-link .rtst-home-icon { display: block !important; width: 19px !important; height: 19px !important; flex: 0 0 auto !important; }
+      #rtst-home-link .rtst-rutube-logo :is(path, circle) { fill: currentColor !important; stroke: none !important; }
 
       /* Нативные реакции RUTUBE остаются нативными кнопками, меняется только их лицо. */
       .rtst-native-reaction-button [class*="wdp-animated-reaction-hand-module__wrapper"] { display: none !important; }
@@ -5787,7 +6143,7 @@
 
           <div class="rtst-section">
             <div class="rtst-section-title">Страница просмотра</div>
-            <div class="rtst-row"><label><input type="checkbox" id="rtst-clean-watch"> скрывать рекомендации рядом с видео и при паузе, промо под плеером</label></div>
+            <div class="rtst-row"><label><input type="checkbox" id="rtst-clean-watch"> скрывать рекомендации рядом с видео, при паузе и после просмотра (кроме следующего видео), промо под плеером; дополнять карточку следующего фильма или сериала</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-hide-video-info"> скрывать название, описание и действия под видео</label></div>
 			<div class="rtst-row"><label><input type="checkbox" id="rtst-hide-comments"> скрывать комментарии и их пункт в «Моё»</label></div>
             <div class="rtst-row"><label><input type="checkbox" id="rtst-disable-autoplay"> не запускать видео автоматически</label></div>
@@ -6389,7 +6745,8 @@
   }
 
   function rutubeHomeIconSvg() {
-    return '<svg class="rtst-home-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M2 8a4 4 0 0 1 4 -4h12a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-12a4 4 0 0 1 -4 -4v-8"/><path d="M10 9l5 3l-5 3l0 -6"/></svg>';
+    // Встроенный монохромный логотип из предоставленного SVG.
+    return '<svg class="rtst-home-icon rtst-rutube-logo" xmlns="http://www.w3.org/2000/svg" width="100" height="17.31" viewBox="-.141 .5 842.68 145.89" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="m92.885 42.977h-93.026v103.413h25.892v-33.644h49.614l22.635 33.644h28.993l-24.962-33.799c7.752-1.241 13.334-4.187 16.745-8.838s5.116-12.093 5.116-22.016v-7.752c0-5.892-.62-10.543-1.705-14.109-1.086-3.566-2.946-6.667-5.582-9.457-2.791-2.636-5.891-4.497-9.612-5.737-3.721-1.085-8.373-1.705-14.11-1.705zm-4.186 46.977h-62.949v-24.186h62.95c3.566 0 6.046.62 7.287 1.705 1.238 1.085 2.013 3.101 2.013 6.047v8.682c0 3.101-.775 5.117-2.015 6.202s-3.722 1.55-7.287 1.55zm73.286 25.892v-72.87h-25.892v72.25c0 5.892.465 10.698 1.55 14.264 1.085 3.721 2.946 6.822 5.737 9.458 2.635 2.79 5.736 4.651 9.457 5.736 3.721 1.241 8.373 1.706 14.264 1.706h62.017c5.737 0 10.388-.465 14.109-1.706 3.721-1.085 6.822-2.946 9.613-5.736 2.635-2.636 4.496-5.737 5.581-9.458 1.085-3.566 1.706-8.372 1.706-14.264v-72.25h-25.893v72.87c0 3.101-.775 5.117-2.015 6.202s-3.721 1.551-7.287 1.551h-53.645c-3.721 0-6.201-.466-7.442-1.551-1.24-1.085-1.86-3.101-1.86-6.202zm185.728 30.544v-80.622h50.079v-22.791h-126.05v22.79h50.079v80.623zm87.578-30.544v-72.87h-25.892v72.25c0 5.892.465 10.698 1.551 14.264 1.085 3.721 2.945 6.822 5.736 9.458 2.636 2.79 5.737 4.651 9.458 5.736 3.721 1.241 8.372 1.706 14.264 1.706h62.017c5.736 0 10.387-.465 14.108-1.706 3.721-1.085 6.822-2.946 9.613-5.736 2.636-2.636 4.496-5.737 5.582-9.458 1.085-3.566 1.705-8.372 1.705-14.264v-72.25h-25.892v72.87c0 3.101-.775 5.117-2.016 6.202-1.24 1.085-3.721 1.551-7.287 1.551h-53.644c-3.721 0-6.202-.466-7.442-1.551-1.241-1.085-1.861-3.101-1.861-6.202zm229.358-42.791v-2.016c0-9.612-2.48-16.744-7.442-21.24-4.961-4.497-12.868-6.822-23.411-6.822h-87.909v103.413h93.025c10.543 0 18.45-2.171 23.412-6.667 4.961-4.496 7.442-11.628 7.442-21.241v-2.17c0-9.613-2.481-16.435-7.442-20.466-.931-.62-1.861-1.085-2.791-1.55a39.433 39.433 0 0 0 -4.031-1.706c3.411-1.86 5.736-4.341 7.132-7.132 1.24-2.79 2.015-6.977 2.015-12.403zm-92.87 11.318v-18.605h57.831c3.721 0 6.201.62 7.442 1.705 1.24 1.085 1.86 3.101 1.86 6.047v3.1c0 3.102-.62 5.117-1.86 6.202-1.241 1.086-3.721 1.55-7.442 1.55zm0 39.226v-18.606h63.102c3.566 0 6.047.621 7.287 1.706 1.241 1.085 2.016 3.101 2.016 6.047v3.1c0 3.101-.775 5.117-2.016 6.202-1.24 1.085-3.721 1.551-7.287 1.551zm133.106-57.831h84.653v-22.791h-110.545v103.413h114.731v-22.791h-88.839v-17.52h82.638l2.015-22.791h-84.653z"/><circle fill="currentColor" cx="824.422" cy="18.617" r="18.117"/></svg>';
   }
 
   function pooIconSvg() {
@@ -7255,7 +7612,7 @@
     movieCache.batches = new Map(Object.entries(batches || {}));
     movieCache.source = payload.source;
     movieCache.savedAt = payload.savedAt;
-    if (movieRatingsEnabled()) scheduleScan('movie-ratings-db', 120);
+    if (movieRatingsEnabled() || nextVideoEnrichmentEnabled()) scheduleScan('movie-ratings-db', 120);
   }
 
   async function fetchAndSaveMovieDb() {
@@ -10449,7 +10806,8 @@
       // Раньше после clearAllMarks() следовала ещё одна пауза, и именно в ней
       // интерфейс RUTUBE успевал остаться полностью «неочищенным».
       clearAllMarks();
-      if (observer && movieCatalogueObserverMode !== isMoviesSerialsPage()) installDomObserver();
+      if (observer && (movieCatalogueObserverMode !== isMoviesSerialsPage() ||
+          endScreenObserverMode !== (isWatchPage() || isEmbeddedRutubePlayer()))) installDomObserver();
       pendingManualMarkReset = false;
       requestFullCardScan();
       suspendScanUntil = 0;
@@ -10476,12 +10834,13 @@
     hideEridAds(document);
     scanAutoplayVideos();
     markInstructionHints();
-    if (isEmbeddedRutubePlayer()) return;
+    if (isEmbeddedRutubePlayer()) { syncNextVideoEnrichment(); return; }
 
-    if (!settings.enabled) { removePersonalHome(); clearAllMarks(); return; }
+    if (!settings.enabled) { syncNextVideoEnrichment(); removePersonalHome(); clearAllMarks(); return; }
 
     cleanMovieCatalogueContent();
     syncMovieRatingSurfaces();
+    syncNextVideoEnrichment();
     addHomeButtonNearSubscribe();
     syncNativeVideoReactionButtons();
     syncSeriesNavigator();
@@ -12435,7 +12794,7 @@
     link.title = 'На главную RUTUBE';
     link.setAttribute('aria-label', 'На главную RUTUBE');
     link.setAttribute('role', 'button');
-    if (!link.querySelector('svg.rtst-home-icon')) link.innerHTML = rutubeHomeIconSvg();
+    if (!link.querySelector('svg.rtst-home-icon.rtst-rutube-logo')) link.innerHTML = rutubeHomeIconSvg();
   }
 
   function escapeAttribute(value) { return String(value || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -13562,7 +13921,7 @@
   const RTST_OBSERVER_OWN_SELECTOR = [
     '[data-rtst-ui="1"]', '#rtst-volume-overlay', '.rtst-watch-badge',
     '#rtst-home-link', '.rtst-personal-find-btn', '.rtst-toast',
-    '.rtst-interest-controls', '.rtst-film-score', '.rtst-voice-ad-badge', '#rtst-series-nav', '.rtst-series-modal',
+    '.rtst-interest-controls', '.rtst-film-score', '.rtst-voice-ad-badge', '.rtst-next-video-details', '#rtst-series-nav', '.rtst-series-modal',
     '#rtst-personal-home', '#rtst-panel', '.rtst-modal-backdrop'
   ].join(',');
 
@@ -13580,6 +13939,13 @@
   function mutationTouchesRutubeContent(mutations) {
     for (const mutation of mutations) {
       if (cardMutationTarget(mutation)) return true;
+      if (endScreenObserverMode && mutation) {
+        const target = mutation.target?.nodeType === 1 ? mutation.target : mutation.target?.parentElement;
+        if (target?.closest(NEXT_VIDEO_SLOT) && !ignoreRutubeObserverNode(target) &&
+            (mutation.type === 'attributes' || mutation.type === 'characterData' ||
+              (mutation.type === 'childList' && [...mutation.addedNodes, ...mutation.removedNodes].some(node =>
+                node.nodeType === 3 || (!node.parentElement && node.nodeType === 1 && node.matches(NEXT_VIDEO_DETAILS)))))) return true;
+      }
       if (movieCatalogueObserverMode && mutation) {
         const target = mutation.target?.nodeType === 1 ? mutation.target : mutation.target?.parentElement;
         if (target && movieCatalogueSafeNode(target) &&
@@ -13627,8 +13993,11 @@
     });
 
     movieCatalogueObserverMode = isMoviesSerialsPage();
+    endScreenObserverMode = isWatchPage() || isEmbeddedRutubePlayer();
     observer.observe(root, { childList: true, subtree: true, attributes: true,
-      ...(movieCatalogueObserverMode ? { characterData: true, attributeFilter: ['href', 'aria-label', 'title', 'alt', 'data-testid'] } : { attributeFilter: ['href'] })
+      ...(movieCatalogueObserverMode || endScreenObserverMode ?
+        { characterData: true, attributeFilter: ['href', 'aria-label', 'title', 'alt', 'data-testid', 'data-id'] } :
+        { attributeFilter: ['href'] })
     });
   }
 
@@ -13684,6 +14053,9 @@
       if (event && event.target && event.target.tagName === 'VIDEO') scheduleScan('video-playing', 70);
     }, true);
 
+    window.addEventListener('resize', () => {
+      if (nextVideoEnrichmentEnabled() && document.querySelector(NEXT_VIDEO_SLOT)) scheduleScan('next-video-resize', 160);
+    }, { passive: true });
     window.addEventListener('focus', () => scheduleScan('focus', 260), true);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
