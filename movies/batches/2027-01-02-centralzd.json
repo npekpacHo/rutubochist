@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "generator": "pikabu_movie_extractor 0.1.5",
+  "id": "2027-01-02-centralzd",
+  "title": "Что посмотреть от 02.01.2027",
+  "date": "2027-01-02",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_02012027_14688339",
+  "extractedAt": "2027-01-02T08:50:42.038Z",
+  "count": 7,
+  "items": [
+    {
+      "id": "mstiteli-doktor-dum-avengers-doomsday-dcprip-2026",
+      "title": "Мстители: Доктор Дум",
+      "originalTitle": "Avengers: Doomsday (DCPRip)",
+      "year": 2026,
+      "query": "Мстители: Доктор Дум Avengers: Doomsday (DCPRip) 2026",
+      "genres": [
+        "фантастика",
+        "боевик",
+        "триллер",
+        "приключения"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6,
+          "votes": 19573,
+          "percent": 60
+        },
+        "imdb": {
+          "value": 6.5,
+          "votes": 286000,
+          "percent": 65
+        },
+        "rottenTomatoes": {
+          "critics": 39,
+          "audience": 79
+        }
+      }
+    },
+    {
+      "id": "golodnye-igry-rassvet-zhatvy-the-hunger-games-sunrise-on-the-reaping-2026",
+      "title": "Голодные игры: Рассвет Жатвы",
+      "originalTitle": "The Hunger Games: Sunrise on the Reaping",
+      "year": 2026,
+      "query": "Голодные игры: Рассвет Жатвы The Hunger Games: Sunrise on the Reaping 2026",
+      "genres": [
+        "фантастика",
+        "боевик",
+        "триллер",
+        "приключения"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 7.5,
+          "votes": 44788,
+          "percent": 75
+        },
+        "imdb": {
+          "value": 7.3,
+          "votes": 84000,
+          "percent": 73
+        },
+        "rottenTomatoes": {
+          "critics": 66,
+          "audience": 93
+        }
+      }
+    },
+    {
+      "id": "kot-v-shlyape-the-cat-in-the-hat-2026",
+      "title": "Кот в шляпе",
+      "originalTitle": "The Cat in the Hat",
+      "year": 2026,
+      "query": "Кот в шляпе The Cat in the Hat 2026",
+      "genres": [
+        "мультфильм",
+        "фэнтези",
+        "комедия",
+        "приключения",
+        "семейный"
+      ],
+      "ratings": {
+        "kinopoisk": {
+          "value": 6.8,
+          "votes": 510,
+          "percent": 68
+        },
+        "imdb": {
+          "value": 6.3,
+          "percent": 63
+        },
+        "rottenTomatoes": {
+          "critics": 50,
+          "audience": 87
+        }
+      }
+    },
+    {
+      "id": "neizvestnaya-l-inconnue-the-unknown-2026",
+      "title": "Неизвестная",
+      "originalTitle": "L'inconnue (The Unknown)",
+      "year": 2026,
+      "query": "Неизвестная L'inconnue (The Unknown) 2026",
+      "genres": [
+        "фантастика",
+        "фэнтези",
+        "триллер"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.4,
+          "votes": 1071,
+          "percent": 64
+        },
+        "rottenTomatoes": {
+          "critics": 71
+        }
+      }
+    },
+    {
+      "id": "vpered-i-vbok-onwards-and-sideways-2026",
+      "title": "Вперёд и вбок",
+      "originalTitle": "Onwards and Sideways",
+      "year": 2026,
+      "query": "Вперёд и вбок Onwards and Sideways 2026",
+      "genres": [
+        "драма",
+        "мелодрама",
+        "комедия"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.9,
+          "votes": 718,
+          "percent": 79
+        },
+        "rottenTomatoes": {
+          "critics": 100
+        }
+      }
+    },
+    {
+      "id": "zaberi-menya-domoy-otvezi-menya-domoy-take-me-home-2026",
+      "title": "Забери меня домой (Отвези меня домой)",
+      "originalTitle": "Take Me Home",
+      "year": 2026,
+      "query": "Забери меня домой (Отвези меня домой) Take Me Home 2026",
+      "genres": [
+        "драма",
+        "комедия",
+        "биография",
+        "военный",
+        "история"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 6.9,
+          "votes": 219,
+          "percent": 69
+        },
+        "rottenTomatoes": {
+          "critics": 27
+        }
+      }
+    },
+    {
+      "id": "kantona-cantona-cantona-flower-of-evil-2026",
+      "title": "Кантона",
+      "originalTitle": "Cantona (Cantona: Flower of Evil)",
+      "year": 2026,
+      "query": "Кантона Cantona (Cantona: Flower of Evil) 2026",
+      "genres": [
+        "документальный",
+        "биография",
+        "спорт"
+      ],
+      "ratings": {
+        "imdb": {
+          "value": 7.5,
+          "votes": 112,
+          "percent": 75
+        }
+      }
+    }
+  ]
+}
