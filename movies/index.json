@@ -1,7 +1,15 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-26",
+  "updatedAt": "02.01.2027",
   "batches": [
+    {
+  "id": "2027-01-02-centralzd",
+  "title": "Что посмотреть от 02.01.2027",
+  "date": "2027-01-02",
+  "sourceUrl": "https://pikabu.ru/story/novinki_kino_poyavivshiesya_v_seti_na_02012027_14688339",
+  "file": "batches/2027-01-02-centralzd.json",
+  "count": 7
+},
     {
   "id": "2026-12-26-centralzd",
   "title": "Что посмотреть от 26.12.2026",
